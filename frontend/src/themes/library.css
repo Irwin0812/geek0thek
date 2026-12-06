@@ -14,14 +14,6 @@
    que le thème sombre (cf. index couleurs de theme.js).
    ============================================================ */
 
-@font-face {
-  font-family: 'Alte Haas Grotesk';
-  src: url('/uploads/fonts/alte_haas_grotesk/AlteHaasGroteskBold.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 html[data-theme='library'] {
   /* Chemin absolu de la photo du thème (fichier public/img/bg-library.jpg,
      servi sous /img par nginx / le build Vite / Vite dev). Déclaré sur
@@ -49,8 +41,8 @@ html[data-theme='library'] {
      Mes Disques, Mes BD, Mon Profil…) ET pour la BARRE DE MENU SUPÉRIEURE +
      le FOOTER. Les replis système garantissent une lisibilité si le .ttf
      n'est pas encore servi. */
-  --lib-font-titles: 'Alte Haas Grotesk', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-  --lib-font-nav: 'Alte Haas Grotesk', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+  --lib-font-titles: 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+  --lib-font-nav: 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
 }
 
 [data-theme='library'] {
