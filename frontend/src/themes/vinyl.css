@@ -95,6 +95,20 @@ html[data-theme='vinyl'] {
   --card-bg: rgba(44, 31, 19, 0.85);
   --card-border: rgba(107, 83, 52, 0.6);
   --card-blur: 3px;
+  /* Fond OPAQUE dédié aux modales (Export/Import, etc.) : brun boîtier opaque —
+     aucune transparence sur la photo de fond, prioritaire sur --card-bg. */
+  --export-modal-bg: #2c1f13;
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou. */
+  --navbar-dropdown-bg: #2c1f13;
+  /* Fond OPAQUE du menu mobile (lg:hidden) : brun boîtier plein, sans transparence. */
+  --navbar-mobile-menu-bg: #1a1108;
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #2c1f13;
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : surface pleine du thème — aucune transparence ni
+     flou, les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #2c1f13;
 }
 
 [data-theme='vinyl'] {
@@ -202,6 +216,15 @@ html[data-theme='vinyl'] {
   background: rgba(107, 83, 52, 0.45);
   color: var(--text-secondary);
 }
+
+/* Badges « Statut » de la page admin (Gestion des utilisateurs) : teintes
+   sémantiques NETTES ET CONTRASTÉES sur le thème Record Shop (tons bois,
+   ambiance rétro) — bleu ciel = Spécial (admin), vert = Actif, jaune = Inscrit,
+   rouge = Inactif. Fond saturé + texte plein : lisible sur les tons bois. */
+[data-theme='vinyl'] .badge.bg-sky-500\/20 { background: #0369a1; color: #e0f2fe; }
+[data-theme='vinyl'] .badge.bg-emerald-500\/20 { background: #047857; color: #d1fae5; }
+[data-theme='vinyl'] .badge.bg-yellow-500\/20 { background: #a16207; color: #fef9c3; }
+[data-theme='vinyl'] .badge.bg-rose-500\/20 { background: #be123c; color: #ffe4e6; }
 
 [data-theme='vinyl'] .icon-btn {
   color: var(--text-muted);
@@ -445,4 +468,56 @@ html[data-theme='vinyl'] {
 [data-theme='vinyl'] main .comic-page-title {
   color: var(--vinyl-80-white);
   text-shadow: 0 0 12px rgba(34, 211, 238, 0.8), 0 0 28px rgba(232, 121, 249, 0.5), 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* ---- TITRES DE BIBLIOTHÈQUES SUR UNE SEULE LIGNE (« MES JDR / PLATEAU » et
+     « MES LIVRES / MAGAZINES ») : white-space: nowrap + taille fluide clamp()
+     (plafonnée à 1.875rem = la md:text-3xl d'origine, réduite automatiquement
+     sous ~768 px) — le titre ne retourne JAMAIS à la ligne, quelle que soit
+     la largeur de l'écran. Ciblage .lib-coll h1 (spécificité 0,2,1 > règle
+     .cb-page-title 0,1,1) : UNIQUEMENT les titres de bibliothèques des pages
+     de collections — les autres titres (en-tête de bienvenue, titres filles
+     « Nouveau … », sections du Dashboard) conservent leur rendu d'origine.
+     Scellé sous [data-theme='vinyl'] → aucun autre thème n'est touché. ---- */
+[data-theme='vinyl'] .lib-coll h1 {
+  white-space: nowrap;
+  font-size: clamp(1.35rem, 0.9rem + 2.4vw, 1.875rem);
+}
+
+/* ============================================================
+   ALIGNEMENT LINÉAIRE DE LA BARRE SUPÉRIEURE — « MES LIVRES / MAGAZINES »
+   ET « MES JDR / PLATEAU » (thème Disquaire UNIQUEMENT).
+   La police DAY POSTER BLACK du thème est une display large : les titres longs
+   « Mes Livres / Magazines » et « Mes JDR / Plateau » dévoraient la largeur de
+   la colonne gauche, si bien que la barre d'actions (.cb-actions, sm:flex-wrap)
+   n'avait plus assez de place et le bouton d'ajout passait SOUS la barre.
+   « Mes BD » (titre court) n'est pas concerné. Mêmes leviers que les autres
+   thèmes (neon / dark / comic) : titre réduit + champ de recherche autorise à
+   rétrécir + espacements resserrés → tout reste sur UNE seule ligne.
+   Ciblage par ancres dédiées (.lib-books-title / .lib-tabletop-title /
+   .lib-toolbar-1line) scellé sous [data-theme='vinyl'] : AUCUN autre thème ni
+   autre bibliothèque n'est altéré. ============================================================ */
+
+/* Titres des deux sections : white-space: nowrap + taille réduite (plafonnée à
+   1.45rem, sous la md:text-3xl d'origine de 1.875rem) + interlettrage resserré.
+   Spécificité 0,3,1 > règle .lib-coll h1 (0,2,1) ci-dessus → l'emporte. */
+[data-theme='vinyl'] .lib-coll h1.lib-books-title,
+[data-theme='vinyl'] .lib-coll h1.lib-tabletop-title {
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+  font-size: clamp(1.1rem, 0.8rem + 1.5vw, 1.45rem);
+}
+
+/* Barre d'actions des deux sections : espacements resserrés (sm:gap-3 → 0.5rem)
+   pour libérer de la place au switch Grille/Liste + engrenage et au bouton. */
+[data-theme='vinyl'] .lib-toolbar-1line {
+  gap: 0.5rem;
+}
+
+/* Le champ de recherche (wrapper flex-1 min-w-[220px]) est autorisé à rétrécir
+   sous 220 px : il absorbe le sur-largeur au lieu de forcer le bouton d'ajout à
+   passer en dessous. :has(> .input) cible UNIQUEMENT le wrapper du champ (seul
+   élément de la barre ayant un .input en enfant direct). */
+[data-theme='vinyl'] .lib-toolbar-1line :has(> .input) {
+  min-width: 100px;
 }

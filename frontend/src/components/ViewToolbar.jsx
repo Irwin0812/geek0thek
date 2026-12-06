@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { useDisplay, IMAGE_TYPES } from '../services/display.jsx'
+import { useDisplay, IMAGE_TYPES, LOCKED_IMAGE_TYPES, DEFAULT_DISPLAY } from '../services/display.jsx'
 import { GridIcon, ListIcon, GearIcon, CheckIcon } from './icons.jsx'
 
 /** Interrupteur « carte » style switch, avec libellé + hint optionnel. */
@@ -39,15 +39,6 @@ function Toggle({ label, hint, checked, onChange }) {
   )
 }
 
-function LockGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="text-slate-600" aria-hidden="true">
-      <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
-      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
-    </svg>
-  )
-}
-
 /**
  * Barre d'outils de personnalisation d'affichage, partagée par toutes les
  * pages de collections. Prop `forceGrid` (dashboard) : le sélecteur reste
@@ -56,14 +47,42 @@ function LockGlyph() {
  *  [ ▦ Grille | ▤ Liste ]  [ ⚙ Options ]
  *
  * Le menu ⚙ (vue grille uniquement) expose :
- *  - Type d'image : Principal (seul actif aujourd'hui), Bannière, Disque,
- *    Logo, Vignettes (verrouillés : les collections n'ont qu'un visuel)
+ *  - Type d'image : Principal, Vignettes —
+ *    « Bannière » et « Logo » ont été RETIRÉS du menu (toutes bibliothèques) ;
+ *    toute valeur sauvegardée sur l'un de ces deux modes est repliée proprement
+ *    sur « Principal ». « Vignettes » n'est sélectionnable que si la
+ *    bibliothèque contient au moins un dossier parent / regroupement NON VIDE
+ *    (prop `hasParentGroups`) — sinon il est grisé/désactivé et l'état replié
+ *    proprement sur « Principal ».
  *  - Cartes : Afficher le titre · Afficher l'année · Carte à jouer
  */
-export default function ViewToolbar({ forceGrid = false }) {
+export default function ViewToolbar({ forceGrid = false, hasParentGroups = false, dataReady = true }) {
   const { t } = useTranslation()
   const { settings, update, reset } = useDisplay()
   const [optionsOpen, setOptionsOpen] = useState(false)
+
+  /* Repli propre des types d'image INVALIDES pour cette bibliothèque :
+     - « Bannière » / « Logo » (retirés du menu) → « Principal » ;
+     - « Vignettes » sans aucun dossier parent non vide → « Principal ».
+     S'exécute au montage ET à chaque changement de `hasParentGroups` (ex.
+     dernier élément d'un dossier supprimé : la tuile ne reste jamais bloquée
+     sur un mode désormais indisponible).
+
+     GARDE `dataReady` : tant que les données de la bibliothèque ne sont pas
+     chargées (`dataReady === false`), le repli « Vignettes → Principal » est
+     SUSPENDU — sinon, au montage, `hasParentGroups` vaut encore `false` (liste
+     vide transitoire) et écraserait la préférence « Vignettes » sauvegardée
+     avant même l'arrivée des données. Une fois `dataReady === true`, le repli
+     s'applique normalement si aucun dossier parent non vide n'existe. */
+  useEffect(() => {
+    if (!dataReady) return
+    const current = settings.imageType
+    if (LOCKED_IMAGE_TYPES.includes(current)) {
+      update({ imageType: DEFAULT_DISPLAY.imageType })
+    } else if (current === 'thumbnails' && !hasParentGroups) {
+      update({ imageType: DEFAULT_DISPLAY.imageType })
+    }
+  }, [settings.imageType, hasParentGroups, dataReady, update])
 
   /* ------------------------------------------------------------------
      CORRECTION STRUCTURELLE DU MENU D'OPTIONS (superposition z-index /
@@ -167,11 +186,19 @@ export default function ViewToolbar({ forceGrid = false }) {
 
   /* Contenu du panneau d'options — rendu dans le PORTAIL (cf. fin du return).
      `fixed` + `z-[9999]` : il plane au-dessus de toute la page, hors de tout
-     contexte d'empilement / overflow. La position viewport vient de `pos`. */
+     contexte d'empilement / overflow. La position viewport vient de `pos`.
+
+     OPACITÉ TOTALE (tous thèmes) : le fond est forcé à 100 % opaque via
+     `--options-panel-bg` — une variable dédiée par thème (src/themes/*.css),
+     repli sur `--bg-elevated` (surface pleine du thème en cours). La classe
+     `.card` apporte la bordure / le rayon, mais son fond translucide
+     (`--card-bg` à 80–97 %) et son `backdrop-blur` sont neutralisés ici :
+     AUCUN élément de la page (cartes, texte, photo de fond) ne transparaît à
+     travers le panneau. */
   const optionsPanel = optionsOpen ? (
     <div
       ref={panelRef}
-      style={{ top: pos.top, left: pos.left }}
+      style={{ top: pos.top, left: pos.left, background: 'var(--options-panel-bg, var(--bg-elevated))', backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
       /* lib-coll-options : ancre CSS du thème « Médiathèque » (src/themes/
          library.css) — le panneau étant PORTALÉ dans <body> (hors du DOM de la
          page), il est ciblé par cette classe dédiée et non par .lib-coll. */
@@ -202,33 +229,37 @@ export default function ViewToolbar({ forceGrid = false }) {
             `settings.imageType${type.value.charAt(0).toUpperCase()}${type.value.slice(1)}`,
           )
           const active = settings.imageType === type.value
+          // « Vignettes » : sélectionnable UNIQUEMENT si la bibliothèque
+          // contient au moins un dossier parent / regroupement NON VIDE ;
+          // sinon grisé/désactivé (repli propre sur « Principal » ci-dessus).
+          const thumbnailsDisabled = type.value === 'thumbnails' && !hasParentGroups
+          const disabled = thumbnailsDisabled
+          const title = thumbnailsDisabled
+            ? t('settings.thumbnailsDisabled')
+            : t('settings.showType', { type: typeLabel })
           return (
             <button
               key={type.value}
-              disabled={!type.available}
-              onClick={() => update({ imageType: type.value })}
-              title={
-                type.available
-                  ? t('settings.showType', { type: typeLabel })
-                  : t('settings.typeUnavailable', { type: typeLabel })
-              }
+              onClick={() => { if (!disabled) update({ imageType: type.value }) }}
+              disabled={disabled}
+              aria-disabled={disabled || undefined}
+              title={title}
               className={`flex items-center justify-between rounded-lg px-3 py-1.5 text-sm transition ${
-                type.available
-                  ? active
-                    ? 'bg-gold-500/15 text-gold-300'
+                active && !disabled
+                  ? 'bg-gold-500/15 text-gold-300'
+                  : disabled
+                    ? 'pointer-events-none cursor-not-allowed text-slate-600'
                     : 'text-slate-300 hover:bg-night-700/60'
-                  : 'cursor-not-allowed text-slate-600'
               }`}
             >
-              <span>{typeLabel}</span>
-              {active ? <CheckIcon size={14} className="text-gold-400" /> : !type.available ? <LockGlyph /> : null}
+              <span className="flex items-center gap-1.5">
+                {typeLabel}
+              </span>
+              {active && !disabled && <CheckIcon size={14} className="text-gold-400" />}
             </button>
           )
         })}
       </div>
-      <p className="px-3 pb-1 pt-1.5 text-[11px] leading-snug text-slate-500">
-        {t('settings.oneVisualNote')}
-      </p>
 
       <div className="my-1 h-px bg-night-600/60" />
 
@@ -247,14 +278,7 @@ export default function ViewToolbar({ forceGrid = false }) {
           onChange={(v) => update({ showYear: v })}
         />
         <Toggle
-          label={t('settings.showBadges')}
-          hint={t('settings.badgesHint')}
-          checked={settings.showBadges}
-          onChange={(v) => update({ showBadges: v })}
-        />
-        <Toggle
           label={t('settings.jukebox')}
-          hint={t('settings.jukeboxHint')}
           checked={settings.jukebox}
           onChange={(v) => update({ jukebox: v })}
         />

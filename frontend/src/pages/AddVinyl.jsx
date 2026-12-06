@@ -15,6 +15,8 @@ import { useDismiss } from '../components/hooks.js'
 import { ChevronDown } from 'lucide-react'
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 import { COLOR_NA, sortedDiscColors, toColorList, colorDot, colorLabel } from '../services/discColors.jsx'
+import { analyzeImageFile } from '../utils/imageQuality.js'
+import ImageQualityNotice from '../components/ImageQualityNotice.jsx'
 
 // « DATE D'AJOUT » du jour (temps local), format AAAA-MM-JJ strict :
 // valeur par défaut du champ lors de la création d'un nouveau disque.
@@ -145,6 +147,13 @@ export default function AddVinyl() {
   // (MusicBrainz -> Cover Art Archive), repli propre img/no_group.jpg.
   const [artistFile, setArtistFile] = useState(null)
   const [existingArtistImage, setExistingArtistImage] = useState('')
+  // QUALITÉ / NETTETÉ des images sélectionnées (analyse Canvas non bloquante) :
+  // alerte basse résolution / flou + option « Accentuer légèrement la netteté »
+  // (envoyée au backend comme champ `sharpen` -> sharpening doux conditionnel).
+  const [coverAnalysis, setCoverAnalysis] = useState(null)
+  const [coverSharpen, setCoverSharpen] = useState(false)
+  const [artistAnalysis, setArtistAnalysis] = useState(null)
+  const [artistSharpen, setArtistSharpen] = useState(false)
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -354,6 +363,37 @@ export default function AddVinyl() {
     return IMG_NO_GROUP
   }, [artistFile, isEdit, existingArtistImage, removeArtistImage, existingCover])
 
+  // ANALYSE QUALITÉ / NETTETÉ des images sélectionnées (jaquette + artiste) :
+  // non bloquante — à chaque nouveau fichier, on calcule dimensions natives +
+  // score de netteté (variance du Laplacien). Si un flou / faible détail est
+  // détecté, l'option « Accentuer légèrement la netteté » se propose ACTIVÉE ;
+  // sinon elle reste décochée (image déjà nette -> jamais de sur-accentuation).
+  useEffect(() => {
+    let cancelled = false
+    setCoverAnalysis(null)
+    setCoverSharpen(false)
+    if (!file) return () => { cancelled = true }
+    analyzeImageFile(file).then((a) => {
+      if (cancelled) return
+      setCoverAnalysis(a)
+      setCoverSharpen(Boolean(a && a.needsSharpen))
+    })
+    return () => { cancelled = true }
+  }, [file])
+
+  useEffect(() => {
+    let cancelled = false
+    setArtistAnalysis(null)
+    setArtistSharpen(false)
+    if (!artistFile) return () => { cancelled = true }
+    analyzeImageFile(artistFile).then((a) => {
+      if (cancelled) return
+      setArtistAnalysis(a)
+      setArtistSharpen(Boolean(a && a.needsSharpen))
+    })
+    return () => { cancelled = true }
+  }, [artistFile])
+
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
   // Champ « Style / genre musical » (mode édition) : dès que la valeur saisie
@@ -520,6 +560,10 @@ export default function AddVinyl() {
           // édition + case cochée) : batch UPDATE demandé par l'utilisateur —
           // jamais un verrouillage ni une règle permanente.
           ...(isEdit && propagateGenre ? { propagate_genre: 'true' } : {}),
+          // NETTETÉ CONDITIONNELLE : « Accentuer légèrement la netteté » activée
+          // sur au moins une image sélectionnée -> le backend applique un
+          // sharpening doux (sharp) ; sinon 'auto' (détection serveur).
+          ...(((file && coverSharpen) || (artistFile && artistSharpen)) ? { sharpen: 'true' } : {}),
         }).forEach(([k, v]) => fd.append(k, v))
         result = isEdit ? await api.vinyls.update(id, fd) : await api.vinyls.create(fd)
       } else {
@@ -639,6 +683,9 @@ export default function AddVinyl() {
                   />
                 </label>
                 {file && <p className="mt-1 text-xs text-slate-500 truncate">{file.name}</p>}
+                {/* QUALITÉ / NETTETÉ : alerte non bloquante (basse résolution /
+                    flou) + option « Accentuer légèrement la netteté ». */}
+                <ImageQualityNotice analysis={coverAnalysis} sharpen={coverSharpen} onSharpenChange={setCoverSharpen} />
               </div>
               <div>
                 <label className="label">{t('common.orRemoteUrl')}</label>
@@ -669,7 +716,6 @@ export default function AddVinyl() {
                   {t('common.removeFile')}
                 </button>
               )}
-              <p className="text-[11px] text-slate-500">{t('vinylForm.storedHint', { volume: './uploads' })}</p>
             </div>
           </div>
         </fieldset>
@@ -710,6 +756,9 @@ export default function AddVinyl() {
                   />
                 </label>
                 {artistFile && <p className="mt-1 text-xs text-slate-500 truncate">{artistFile.name}</p>}
+                {/* QUALITÉ / NETTETÉ : alerte non bloquante (basse résolution /
+                    flou) + option « Accentuer légèrement la netteté ». */}
+                <ImageQualityNotice analysis={artistAnalysis} sharpen={artistSharpen} onSharpenChange={setArtistSharpen} />
               </div>
               {/* « Retirer le fichier » — SUPPRESSION EXPLICITE de l'image
                   d'ARTISTE : retire le fichier éventuellement choisi +
@@ -729,7 +778,6 @@ export default function AddVinyl() {
                   {t('common.removeFile')}
                 </button>
               )}
-              <p className="text-[11px] text-slate-500">{t('vinylForm.artistImageHint')}</p>
             </div>
           </div>
         </fieldset>
@@ -1092,7 +1140,6 @@ export default function AddVinyl() {
               placeholder={t('vinylForm.discogsUrlPlaceholder')}
             />
           </Field>
-          <p className="text-[11px] text-slate-500">{t('vinylForm.autoFilledNote')}</p>
         </fieldset>
 
         <div className="flex flex-wrap gap-2 pt-2 border-t border-night-600/50">

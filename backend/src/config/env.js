@@ -43,7 +43,7 @@ const env = {
   },
 
   // IP / port de la VM cible (accès direct ou reverse proxy externe).
-  appHostIp: process.env.APP_HOST_IP || '172.16.2.75',
+  appHostIp: process.env.APP_HOST_IP || 'your_vm_ip_adress',
   appPort: toInt(process.env.APP_PORT, 80),
 
   // Origine(s) autorisée(s) pour le CORS : liste explicite via CORS_ORIGIN
@@ -52,11 +52,11 @@ const env = {
   // avec et sans port) pour couvrir tous les accès légitimes à la webapp.
   corsOrigins: (() => {
     const origins = new Set();
-    for (const origin of (process.env.CORS_ORIGIN || 'http://172.16.2.75').split(',')) {
+    for (const origin of (process.env.CORS_ORIGIN || 'http://your_vm_ip_adress').split(',')) {
       const trimmed = origin.trim();
       if (trimmed) origins.add(trimmed);
     }
-    const host = process.env.APP_HOST_IP || '172.16.2.75';
+    const host = process.env.APP_HOST_IP || 'your_vm_ip_adress';
     for (const protocol of ['http', 'https']) {
       origins.add(`${protocol}://${host}`);
       if (process.env.APP_PORT) origins.add(`${protocol}://${host}:${toInt(process.env.APP_PORT, 80)}`);
@@ -66,7 +66,7 @@ const env = {
 
   // URL publique de l'application (liens cliquables des e-mails de
   // notification). Défaut : origine du CORS (reverse proxy / VM cible).
-  appUrl: process.env.APP_URL || 'http://172.16.2.75',
+  appUrl: process.env.APP_URL || 'http://your_vm_ip_adress',
 
   // ------------------------------------------------------------
   // SMTP — service d'envoi d'e-mails (Nodemailer, cf. utils/emailService.js).
@@ -112,7 +112,34 @@ const env = {
     process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', '..', 'uploads'),
     'series'
   ),
+  // Sous-dossier des couvertures de JEUX VIDÉO (module /api/games)
+  gameUploadDir: path.join(
+    process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', '..', 'uploads'),
+    'games'
+  ),
+  // Sous-dossier des couvertures de LIVRES & MAGAZINES (module /api/books-magazines)
+  bookUploadDir: path.join(
+    process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', '..', 'uploads'),
+    'books'
+  ),
+  // Sous-dossier des couvertures de JEUX DE RÔLE / PLATEAUX (module /api/tabletop)
+  tabletopUploadDir: path.join(
+    process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', '..', 'uploads'),
+    'tabletop'
+  ),
+  // Sous-dossier des couvertures de FILMS & SÉRIES (module /api/movies)
+  movieUploadDir: path.join(
+    process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', '..', 'uploads'),
+    'movies'
+  ),
   maxUploadMb: toInt(process.env.MAX_UPLOAD_MB, 10),
+
+  // Quota de STOCKAGE DB par utilisateur (colonne « Volume DB » de la page
+  // admin) : valeur PAR DÉFAUT en Mo, appliquée à tout compte dont
+  // users.storage_quota_bytes n'est pas définie explicitement. Valeur <= 0
+  // -> quota nul : le pourcentage affiché est alors 0 % (jamais de division
+  // par zéro — cf. computeStoragePercent).
+  userStorageQuotaMb: toInt(process.env.USER_STORAGE_QUOTA_MB, 100),
 
   // Google Books / Open Library — import de BD par ISBN
   books: {
@@ -147,10 +174,132 @@ const env = {
     rateLimitPerMinute: toInt(process.env.DISCOGS_RATE_LIMIT_PER_MINUTE, 25),
   },
 
+  // ------------------------------------------------------------
+  // API JEUX VIDÉO — recherche / import de jeux (module /api/games/search) :
+  // RAWG, Steam Web API, IGDB (via jeton OAuth2 Twitch) et Open-Source-Games.
+  // Toutes les intégrations sont OPTIONNELLES : sans clé, le service
+  // correspondant est désactivé proprement (message explicite, jamais de
+  // crash — cf. utils/rawgClient.js, steamClient.js, igdbClient.js,
+  // openSourceGamesClient.js).
+  // ------------------------------------------------------------
+
+  // RAWG API (https://rawg.io/apidocs) — clé gratuite (https://rawg.io/auth).
+  rawg: {
+    apiUrl: process.env.RAWG_API_URL || 'https://api.rawg.io/api',
+    apiKey: process.env.RAWG_API_KEY || '',
+    userAgent: process.env.RAWG_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // Steam — deux hôtes distincts :
+  //  - apiUrl        : API du STORE (storesearch / appdetails publics) ;
+  //  - partnerApiUrl : Web API PARTENAIRE (IPlayerService, clé requise —
+  //                    https://partner.steamgames.com/doc/webapi).
+  // STEAM_ID (optionnel) : identifiant Steam64 du compte dont on lit la
+  // bibliothèque.
+  steam: {
+    apiUrl: process.env.STEAM_API_URL || 'https://store.steampowered.com/api',
+    partnerApiUrl: process.env.STEAM_PARTNER_API_URL || 'https://api.steampowered.com',
+    apiKey: process.env.STEAM_API_KEY || '',
+    steamId: process.env.STEAM_ID || '',
+    userAgent: process.env.STEAM_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // IGDB API (https://api.igdb.com/v4) — exige un jeton OAuth2 TWITCH :
+  // application Twitch gratuite (https://dev.twitch.tv/console/apps), le jeton
+  // client_credentials est obtenu côté serveur puis mis en cache mémoire
+  // jusqu'à expiration (cf. utils/igdbClient.js).
+  igdb: {
+    apiUrl: process.env.IGDB_API_URL || 'https://api.igdb.com/v4',
+    userAgent: process.env.IGDB_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // Identifiants Twitch (jeton OAuth2 client_credentials pour IGDB).
+  twitch: {
+    tokenUrl: process.env.TWITCH_TOKEN_URL || 'https://id.twitch.tv/oauth2/token',
+    clientId: process.env.TWITCH_CLIENT_ID || '',
+    clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
+  },
+
+  // Open-Source-Games API (https://open-source-games.com/api) — API publique,
+  // aucune clé requise (quota 100 req/min).
+  openSourceGames: {
+    apiUrl: process.env.OPEN_SOURCE_GAMES_API_URL || 'https://open-source-games.com/api',
+    userAgent: process.env.OPEN_SOURCE_GAMES_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // ------------------------------------------------------------
+  // API JEUX DE RÔLE / PLATEAUX — recherche / import (module
+  // /api/tabletop/search) : BGG XML API2 + The BGDB. Toutes les
+  // intégrations sont OPTIONNELLES : sans clé, la source est signalée
+  // « unconfigured » dans la réponse (jamais d'erreur fatale — cf.
+  // utils/bggClient.js et utils/thebgdbClient.js).
+  // ------------------------------------------------------------
+
+  // BGG XML API2 (https://boardgamegeek.com/wiki/page/BGG_XML_API2) —
+  // recherche / détails de jeux de plateau ET de rôle (thingtypes boardgame
+  // + rpgitem). EXIGE un jeton d'application (Bearer) : sans BGG_API_TOKEN,
+  // la source est désactivée proprement. Jeton obtenu après enregistrement de
+  // l'application sur https://boardgamegeek.com/applications.
+  bgg: {
+    apiUrl: process.env.BGG_API_URL || 'https://boardgamegeek.com/xmlapi2',
+    token: process.env.BGG_API_TOKEN || '',
+    userAgent: process.env.BGG_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+    // Délai minimum entre deux requêtes BGG (BGG recommande ~5 s).
+    minIntervalMs: toInt(process.env.BGG_MIN_INTERVAL_MS, 5000),
+  },
+
+  // The BGDB (https://thebgdb.org/fr/developers) — API JSON PUBLIQUE de jeux
+  // de société : lecture gratuite SANS clé (60 req/min, 2000/jour par adresse).
+  // Un jeton gratuit (THEBGDB_API_TOKEN, créé sur la page de compte) relève les
+  // limites (90 req/min, 3000/jour) — envoyé en `Authorization: Bearer bgdb_…`.
+  thebgdb: {
+    apiUrl: process.env.THEBGDB_API_URL || 'https://api.thebgdb.org/v1',
+    token: process.env.THEBGDB_API_TOKEN || '',
+    userAgent: process.env.THEBGDB_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // ------------------------------------------------------------
+  // API FILMS & SÉRIES — recherche / import (module /api/movies/search) :
+  // TMDb (The Movie Database), OMDb API et TVmaze. Toutes les intégrations
+  // sont OPTIONNELLES : sans clé, la source est signalée « unconfigured »
+  // dans la réponse (jamais d'erreur fatale — cf. utils/tmdbClient.js,
+  // omdbClient.js, tvmazeClient.js). TVmaze est une API publique SANS clé :
+  // toujours active.
+  // ------------------------------------------------------------
+
+  // TMDb (https://www.themoviedb.org/documentation/api) — recherche / détails
+  // de FILMS et de SÉRIES. Authentification : clé API v3 (TMDB_API_KEY,
+  // gratuite — https://www.themoviedb.org/settings/api) OU jeton d'accès en
+  // lecture TMDB_READ_ACCESS_TOKEN (API v4, prioritaire s'il est renseigné).
+  tmdb: {
+    apiUrl: process.env.TMDB_API_URL || 'https://api.themoviedb.org/3',
+    imageBaseUrl: process.env.TMDB_IMAGE_BASE_URL || 'https://image.tmdb.org/t/p',
+    apiKey: process.env.TMDB_API_KEY || '',
+    readAccessToken: process.env.TMDB_READ_ACCESS_TOKEN || '',
+    userAgent: process.env.TMDB_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // OMDb API (https://www.omdbapi.com/api) — recherche par titre (s=…) ou par
+  // identifiant IMDb (i=…). Exige une clé gratuite (OMDB_API_KEY,
+  // https://www.omdbapi.com/apikey.aspx). Quota : 1000 requêtes/jour.
+  omdb: {
+    apiUrl: process.env.OMDB_API_URL || 'https://www.omdbapi.com',
+    apiKey: process.env.OMDB_API_KEY || '',
+    userAgent: process.env.OMDB_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
+  // TVmaze (https://www.tvmaze.com/documentation) — API PUBLIQUE de séries TV,
+  // aucune clé requise (usage raisonnable attendu : timeout propre + cache
+  // in-memory dans le client).
+  tvmaze: {
+    apiUrl: process.env.TVMAZE_API_URL || 'https://api.tvmaze.com',
+    userAgent: process.env.TVMAZE_USER_AGENT || 'Geek0thek/1.0.0 (contact@example.com)',
+  },
+
   // GitHub — indicateur de mise à jour (dépôt vs version déployée).
   // GITHUB_REPO : dépôt de référence (défaut Irwin0812/geek0thek).
   // GITHUB_BRANCH : branche de référence pour la comparaison (défaut « main »)
-  // — surchargeable par instance.
+  // — surchargeable par instance (ex. « demo »).
   // GITHUB_TOKEN : jeton personnel OPTIONNEL — sans lui, l'API publique est
   // utilisée (60 req/h par IP, largement suffisant pour une vérification
   // ponctuelle au chargement de l'app). LOCAL_REPO_DIR : répertoire du dépôt

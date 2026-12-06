@@ -155,6 +155,19 @@ export const api = {
     remove: (id) => request(`/users/${id}`, { method: 'DELETE' }),
   },
 
+  // --- Impersonation d'utilisateur (admin uniquement) ---
+  // Démarre l'impersonation du compte :userId — renvoie { token, user } : le
+  // JWT porte la claim `impersonatedBy` (id + login de l'admin d'origine) et
+  // sub = id de la CIBLE. Le frontend applique ce jeton à la session
+  // (saveSession) puis recharge les collections de la cible.
+  admin: {
+    impersonate: (userId) => request(`/admin/impersonate/${userId}`, { method: 'POST' }),
+    // Met fin à l'impersonation en cours : le backend revérifie que l'admin
+    // d'origine existe encore et est toujours admin, puis renvoie { token,
+    // user } avec un JWT NORMAL pour cet administrateur.
+    stopImpersonate: () => request('/admin/stop-impersonate', { method: 'POST' }),
+  },
+
   // --- Partage de bibliothèque (accès en consultation, lecture seule) ---
   // GET  -> { sharedWith: [...], sharedWithMe: [...] } : partages donnés par
   //          le compte courant + partages reçus (collections d'autrui).
@@ -236,6 +249,242 @@ export const api = {
       }),
   },
 
+  // --- Jeux vidéo (video games) ---
+  // DTO backend : { id, coverUrl, title, platform, developer, publisher,
+  // releaseYear, genre, format, collection, status, condition, pegi, source,
+  // externalId, steamAppid, igdbId, barcode, notes, addedDate, createdAt }.
+  games: {
+    mine: (q) => request(`/games${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    byUser: (userId, q) => request(`/games/user/${userId}${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    get: (id) => request(`/games/${id}`),
+    // SUGGESTIONS du formulaire d'ajout / édition : listes dédupliquées et
+    // triées des plateformes, genres, développeurs, éditeurs et collections
+    // déjà présents dans la collection courante — alimentent les menus
+    // déroulants adossés aux champs texte (saisie manuelle toujours libre).
+    suggestions: () => request('/games/suggestions'),
+    // État de configuration des sources de recherche :
+    // { success, sources: { rawg, steam, steam_library, igdb, 'open-source-games' } }.
+    searchStatus: () => request('/games/search/status'),
+    // Recherche par MOTS-CLÉS sur les sources configurées (toutes par défaut) :
+    // ?q=<mots-clés>&limit=<n>&sources=steam,igdb — renvoie { success, data:
+    // [fiches normalisées], sources }. Fiche = { title, cover_url, platform,
+    // genre, developer, publisher, release_year, barcode, external_id, source }.
+    search: ({ q, limit, sources } = {}) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (limit) qs.set('limit', String(limit))
+      if (sources && sources.length) qs.set('sources', sources.join(','))
+      const str = qs.toString()
+      return request(`/games/search${str ? `?${str}` : ''}`)
+    },
+    // Recherche par code-barres (EAN/UPC, 8–14 chiffres).
+    barcode: (code) => request(`/games/search/barcode/${code}`),
+    // Bibliothèque Steam du compte connecté (si Steam API configurée).
+    steamLibrary: () => request('/games/search/steam-library'),
+    // Jeux open-source (Open-Source-Games).
+    openSource: () => request('/games/search/open-source'),
+    // body : FormData (multipart, jaquette en fichier) ou objet JSON (jaquette en URL distante)
+    create: (data) => request('/games', { method: 'POST', body: data, isForm: data instanceof FormData }),
+    update: (id, data) =>
+      request(`/games/${id}`, { method: 'PUT', body: data, isForm: data instanceof FormData }),
+    remove: (id) => request(`/games/${id}`, { method: 'DELETE' }),
+  },
+
+  // --- Jeux de Rôle / Plateau (tabletop_games) ---
+  // UNE SEULE table pour les deux types, distingués par `entryType`
+  // ('boardgame' | 'rpg'). DTO backend : { id, coverUrl, entryType, title,
+  // systemOrDesigner, publisher, releaseYear, playersMin, playersMax,
+  // playtimeMinutes, minAge, genreMechanic, format, collection, status,
+  // condition, source, externalId, notes, addedDate, createdAt }.
+  tabletop: {
+    // Mes jeux de rôle / plateaux : ?q=<texte>&type=boardgame|rpg — renvoie
+    // { tabletops, total } (le tableau s'appelle `tabletops` pour les deux types).
+    mine: (q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/tabletop${str ? `?${str}` : ''}`)
+    },
+    byUser: (userId, q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/tabletop/user/${userId}${str ? `?${str}` : ''}`)
+    },
+    get: (id) => request(`/tabletop/${id}`),
+    // SUGGESTIONS du formulaire d'ajout / édition : listes dédupliquées et
+    // triées des systèmes JDR, designers, éditeurs, genres/mécaniques, formats,
+    // collections, statuts et états déjà présents dans la collection courante —
+    // alimentent les menus déroulants adossés aux champs texte (saisie manuelle
+    // toujours libre). `systems` = rpg uniquement, `designers` = boardgame.
+    suggestions: () => request('/tabletop/suggestions'),
+    // État de configuration des sources de recherche :
+    // { success, sources: { bgg, thebgdb, thebgdb_token } }.
+    searchStatus: () => request('/tabletop/search/status'),
+    // Recherche par MOTS-CLÉS sur les sources configurées (toutes par défaut) :
+    // ?q=<mots-clés>&limit=<n>&sources=bgg,thebgdb — renvoie { success, data:
+    // [fiches normalisées], sources }. Fiche = { title, entry_type,
+    // system_or_designer, publisher, release_year, players_min, players_max,
+    // playtime_minutes, genre, cover_url, external_id, source }.
+    search: ({ q, limit, sources } = {}) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (limit) qs.set('limit', String(limit))
+      if (sources && sources.length) qs.set('sources', sources.join(','))
+      const str = qs.toString()
+      return request(`/tabletop/search${str ? `?${str}` : ''}`)
+    },
+    // Détails d'une fiche par identifiant EXTERNE (BGG thing id / The BGDB id).
+    lookup: (id, source) =>
+      request(`/tabletop/search/lookup/${encodeURIComponent(id)}?source=${encodeURIComponent(source || 'bgg')}`),
+    // body : FormData (multipart, couverture en fichier « cover ») ou objet
+    // JSON (couverture en URL distante « coverRemoteUrl »).
+    create: (data) => request('/tabletop', { method: 'POST', body: data, isForm: data instanceof FormData }),
+    update: (id, data) =>
+      request(`/tabletop/${id}`, { method: 'PUT', body: data, isForm: data instanceof FormData }),
+    remove: (id) => request(`/tabletop/${id}`, { method: 'DELETE' }),
+  },
+
+  // --- Livres & magazines (books_magazines) ---
+  // UNE SEULE table pour les deux types, distingués par `entryType`
+  // ('book' | 'magazine'). DTO backend : { id, coverUrl, entryType, title,
+  // seriesOrMagazine, issueNumber, periodicity, publicationDate (AAAA-MM-JJ),
+  // releaseYear, authorOrPublisher, isbnIssn, genre, format, collection,
+  // status, condition, notes, addedDate, createdAt }.
+  books: {
+    // Mes livres & magazines : ?q=<texte>&type=book|magazine — renvoie
+    // { books, total } (le tableau s'appelle `books` pour les deux types).
+    mine: (q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/books-magazines${str ? `?${str}` : ''}`)
+    },
+    byUser: (userId, q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/books-magazines/user/${userId}${str ? `?${str}` : ''}`)
+    },
+    get: (id) => request(`/books-magazines/${id}`),
+    // SUGGESTIONS du formulaire d'ajout / édition : listes dédupliquées et
+    // triées des séries/magazines, auteurs (livres), éditeurs (magazines),
+    // genres, formats, collections, statuts et états déjà présents dans la
+    // collection courante — alimentent les menus déroulants adossés aux
+    // champs texte (saisie manuelle toujours libre).
+    suggestions: () => request('/books-magazines/suggestions'),
+    // Recherche par ISBN (Google Books) : 200 { success, data: fiche } ou
+    // 404 { code: 'book-not-found' }. Fiche = { title, author, publisher,
+    // release_year, isbn, cover_url, source }.
+    search: ({ isbn } = {}) => {
+      const qs = new URLSearchParams()
+      if (isbn) qs.set('isbn', isbn)
+      const str = qs.toString()
+      return request(`/books-magazines/search${str ? `?${str}` : ''}`)
+    },
+    // Recherche TEXTUELLE par mots-clés (titre / auteur / série) : 200
+    // { success, data: [fiches normalisées] } (liste éventuellement vide).
+    searchText: ({ q, maxResults } = {}) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (maxResults) qs.set('maxResults', String(maxResults))
+      const str = qs.toString()
+      return request(`/books-magazines/search${str ? `?${str}` : ''}`)
+    },
+    // Recherche de MAGAZINE (PressReader / Open Library) : TOUJOURS 200 —
+    // { success, results: [fiches], manual: true } garantit le pré-remplissage
+    // manuel même sans résultat (jamais bloquant).
+    magazineSearch: ({ magazine, issue, year, issn } = {}) => {
+      const qs = new URLSearchParams()
+      if (magazine) qs.set('magazine', magazine)
+      if (issue) qs.set('issue', issue)
+      if (year) qs.set('year', String(year))
+      if (issn) qs.set('issn', issn)
+      const str = qs.toString()
+      return request(`/books-magazines/magazine-search${str ? `?${str}` : ''}`)
+    },
+    // body : FormData (multipart, couverture en fichier « cover ») ou objet
+    // JSON (couverture en URL distante « coverRemoteUrl »).
+    create: (data) => request('/books-magazines', { method: 'POST', body: data, isForm: data instanceof FormData }),
+    update: (id, data) =>
+      request(`/books-magazines/${id}`, { method: 'PUT', body: data, isForm: data instanceof FormData }),
+    remove: (id) => request(`/books-magazines/${id}`, { method: 'DELETE' }),
+  },
+
+  // --- Films & séries (movies_series) ---
+  // UNE SEULE table pour les deux types, distingués par `entryType`
+  // ('movie' | 'series'). DTO backend : { id, coverUrl, entryType, title,
+  // originalTitle, directorOrCreator, releaseYear, runtimeMinutes,
+  // seasonsCount, genre, format, collection, status, condition, imdbId,
+  // tmdbId, tvmazeId, source, externalId, notes, addedDate, createdAt }.
+  movies: {
+    // Mes films & séries : ?q=<texte>&type=movie|series — renvoie
+    // { movies, total } (le tableau s'appelle `movies` pour les deux types).
+    mine: (q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/movies${str ? `?${str}` : ''}`)
+    },
+    byUser: (userId, q, type) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      const str = qs.toString()
+      return request(`/movies/user/${userId}${str ? `?${str}` : ''}`)
+    },
+    get: (id) => request(`/movies/${id}`),
+    // SUGGESTIONS du formulaire d'ajout / édition : listes dédupliquées et
+    // triées des réalisateurs (films), créateurs (séries), genres, formats,
+    // collections, statuts et états déjà présents dans la collection courante —
+    // alimentent les menus déroulants adossés aux champs texte (saisie manuelle
+    // toujours libre). `directors` = movie uniquement, `creators` = series.
+    suggestions: () => request('/movies/suggestions'),
+    // État de configuration des sources de recherche :
+    // { success, sources: { tmdb, omdb, tvmaze } }.
+    searchStatus: () => request('/movies/search/status'),
+    // Recherche par MOTS-CLÉS sur les sources configurées (toutes par défaut) :
+    // ?q=<mots-clés>&type=movie|series&limit=<n>&sources=tmdb,omdb,tvmaze —
+    // renvoie { success, data: [fiches normalisées], sources }. Fiche =
+    // { title, entry_type, director_or_creator, release_year, runtime_minutes,
+    // seasons_count, genre, cover_url, external_id, imdb_id, source }.
+    search: ({ q, type, limit, sources } = {}) => {
+      const qs = new URLSearchParams()
+      if (q) qs.set('q', q)
+      if (type && type !== 'all') qs.set('type', type)
+      if (limit) qs.set('limit', String(limit))
+      if (sources && sources.length) qs.set('sources', sources.join(','))
+      const str = qs.toString()
+      return request(`/movies/search${str ? `?${str}` : ''}`)
+    },
+    // Recherche par IDENTIFIANT IMDB (« tt + chiffres ») via OMDb : 200
+    // { success, data: fiche normalisée enrichie } ou 404 { code:
+    // 'movie-imdb-not-found' }.
+    imdb: (imdbId) => request(`/movies/search/imdb/${encodeURIComponent(imdbId)}`),
+    // Détails ENRICHIS d'une fiche par source + identifiant :
+    // ?source=tmdb|omdb|tvmaze&id=<id> — tmdb : id = tmdb_id ; omdb : id =
+    // imdb_id ; tvmaze : id = tvmaze_id. Renvoie { success, data: fiche }.
+    details: ({ source, id } = {}) => {
+      const qs = new URLSearchParams()
+      if (source) qs.set('source', source)
+      if (id) qs.set('id', id)
+      const str = qs.toString()
+      return request(`/movies/search/details${str ? `?${str}` : ''}`)
+    },
+    // body : FormData (multipart, affiche en fichier « cover ») ou objet JSON
+    // (affiche en URL distante « coverRemoteUrl »). Flag « remove_cover » pour
+    // la suppression explicite de l'affiche (colonne cover_url -> NULL).
+    create: (data) => request('/movies', { method: 'POST', body: data, isForm: data instanceof FormData }),
+    update: (id, data) =>
+      request(`/movies/${id}`, { method: 'PUT', body: data, isForm: data instanceof FormData }),
+    remove: (id) => request(`/movies/${id}`, { method: 'DELETE' }),
+  },
+
   // --- Tableau de bord (agrégat multimédia) ---
   // « Dernier ajout » GLOBAL : tous les types de médias existant en base
   // (actuellement `vinyls` + `comics`) sont comparés par la date d'ajout
@@ -247,33 +496,6 @@ export const api = {
     latest: () => request('/dashboard'),
   },
 
-  // --- Export / Import de la collection (menu « Exporter / Importer ») ---
-  // JSON : sauvegarde COMPLÈTE ET RELATIONNELLE (disques + BD + entités
-  // Artistes/Séries). L'export renvoie l'objet JSON brut (le frontend le
-  // sérialise et le télécharge en fichier — jamais de Blob par l'API).
-  exportImport: {
-    // -> { app, version, exportedAt, vinyls, comics, artists, series }
-    exportJson: () => request('/export-import/export/json'),
-    // body { mode: 'merge' | 'replace', vinyls, comics }
-    // -> { imported: { vinyls, comics }, skipped: { vinyls, comics } }
-    importJson: (payload) => request('/export-import/import/json', { method: 'POST', body: payload }),
-    // -> CSV brut (text/csv + BOM UTF-8) : le frontend le télécharge en fichier.
-    exportCsv: async (collection) => {
-      const token = getToken()
-      const response = await fetch(`/api/export-import/export/csv?collection=${encodeURIComponent(collection)}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}))
-        throw toApiError(data, response.status)
-      }
-      return response.text()
-    },
-    // body { collection: 'vinyls' | 'comics', mode, rows: [objets à clés canoniques] }
-    // -> { collection, imported, skipped }
-    importCsv: (payload) => request('/export-import/import/csv', { method: 'POST', body: payload }),
-  },
-
   // --- ISBN (Google Books / Open Library) ---
   isbn: {
     lookup: (isbn) => request(`/isbn/lookup/${encodeURIComponent(isbn)}`),
@@ -282,5 +504,42 @@ export const api = {
     // (liste éventuellement vide) de fiches normalisées (mêmes champs que lookup).
     search: (q, maxResults = 10) =>
       request(`/isbn/search?q=${encodeURIComponent(q)}&maxResults=${Math.min(Math.max(maxResults, 1), 20)}`),
+  },
+
+  // --- Export / Import de bibliothèque (sauvegarde & migration) ---
+  // Les exports renvoient des fichiers bruts (JSON ou ZIP de CSV) : on passe
+  // par fetch() directement (request() force un response.json()) et on renvoie
+  // un Blob prêt à être téléchargé côté client.
+  exportImport: {
+    // GET /api/export/json -> Blob (document JSON relationnel complet).
+    exportJson: async () => {
+      const token = getToken()
+      const headers = {}
+      if (token) headers.Authorization = `Bearer ${token}`
+      const response = await fetch('/api/export/json', { headers })
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw toApiError(data, response.status)
+      }
+      return response.blob()
+    },
+    // GET /api/export/csv -> Blob (archive ZIP de fichiers CSV).
+    exportCsv: async () => {
+      const token = getToken()
+      const headers = {}
+      if (token) headers.Authorization = `Bearer ${token}`
+      const response = await fetch('/api/export/csv', { headers })
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw toApiError(data, response.status)
+      }
+      return response.blob()
+    },
+    // POST /api/import/json — body : document JSON exporté (objet).
+    // Renvoie { vinyls, comics, artists, series, skipped }.
+    importJson: (payload) => request('/import/json', { method: 'POST', body: payload }),
+    // POST /api/import/csv — body : { vinyls: [...], comics: [...], artists: [...],
+    // series: [...] } (lignes déjà mappées côté client, clés = noms de colonnes).
+    importCsv: (payload) => request('/import/csv', { method: 'POST', body: payload }),
   },
 }

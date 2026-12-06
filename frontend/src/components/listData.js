@@ -16,9 +16,14 @@
  */
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 
-/** Année (4 chiffres) extraite d'une date de sortie de n'importe quel format. */
+/** Année (4 chiffres) extraite d'une date de sortie de n'importe quel format.
+ *  Les jeux vidéo et les livres/magazines portent l'année directement dans
+ *  `releaseYear` (nombre) ; les livres/magazines peuvent aussi porter une
+ *  `publicationDate` (AAAA-MM-JJ). */
 export function releaseYear(item) {
-  const ds = String(item?.releaseDate || '').trim()
+  const direct = Number(item?.releaseYear)
+  if (Number.isInteger(direct) && direct > 0) return String(direct)
+  const ds = String(item?.releaseDate || item?.publicationDate || '').trim()
   const m = ds.match(/(19|20)\d{2}/)
   if (m) return m[0]
   if (ds.length >= 4) {
@@ -40,13 +45,20 @@ export function hasSubtitles(type, item) {
 
 /**
  * Statut « validé » (✓) : l'élément porte un identifiant de référence
- * vérifié (barcode / MBID pour un disque, ISBN ou édition spéciale pour une BD).
+ * vérifié (barcode / MBID pour un disque, ISBN ou édition spéciale pour une BD,
+ * ISBN/ISSN pour un livre/magazine).
  */
 export function isVerified(type, item) {
   if (!item) return false
-  return type === 'vinyl'
-    ? Boolean(item.barcode || item.mbid || item.discogsReleaseId)
-    : Boolean(item.isbn)
+  if (type === 'vinyl') return Boolean(item.barcode || item.mbid || item.discogsReleaseId)
+  if (type === 'book') return Boolean(item.isbnIssn)
+  // Jeu de rôle / plateau : « validé » = identifiant externe vérifié
+  // (BGG thing id / The BGDB id) présent.
+  if (type === 'tabletop') return Boolean(item.externalId)
+  // Film / série : « validé » = identifiant de référence d'un catalogue
+  // (IMDb / TMDb / TVmaze ou identifiant externe générique) présent.
+  if (type === 'movie') return Boolean(item.imdbId || item.tmdbId || item.tvmazeId || item.externalId)
+  return Boolean(item.isbn)
 }
 
 /**
@@ -62,6 +74,38 @@ export function itemBadges(type, item, t) {
     if (item.genre) badges.push({ label: String(item.genre).split('/')[0].trim(), tone: 'gold' })
     if (isVerified('vinyl', item)) badges.push({ label: t('collection.verifiedBadge'), tone: 'check' })
     if (item.owner) badges.push({ label: t('collection.collectionOwner', { name: item.owner.lastName }), tone: 'gold' })
+    return badges.slice(0, 3)
+  }
+  if (type === 'book') {
+    const badges = []
+    if (item.issueNumber) badges.push({ label: t('collection.issueBadge', { number: item.issueNumber }), tone: 'muted' })
+    if (item.genre) badges.push({ label: String(item.genre).split('/')[0].trim(), tone: 'gold' })
+    if (isVerified('book', item)) badges.push({ label: t('collection.verifiedBadge'), tone: 'check' })
+    return badges.slice(0, 3)
+  }
+  if (type === 'tabletop') {
+    const badges = []
+    // Type d'entrée : « Jeu de plateau » / « Jeu de rôle ».
+    badges.push({ label: item.entryType === 'rpg' ? t('tabletopForm.typeRpg') : t('tabletopForm.typeBoardgame'), tone: 'gold' })
+    if (item.genreMechanic) badges.push({ label: String(item.genreMechanic).split('/')[0].trim(), tone: 'muted' })
+    // Source d'import (BGG / The BGDB) — noms propres, non traduits.
+    const src = String(item.source || '').toLowerCase()
+    if (src === 'bgg') badges.push({ label: 'BGG', tone: 'muted' })
+    else if (src === 'thebgdb') badges.push({ label: 'The BGDB', tone: 'muted' })
+    if (isVerified('tabletop', item)) badges.push({ label: t('collection.verifiedBadge'), tone: 'check' })
+    return badges.slice(0, 3)
+  }
+  if (type === 'movie') {
+    const badges = []
+    // Type d'entrée : « Film » / « Série ».
+    badges.push({ label: item.entryType === 'series' ? t('movieForm.typeSeries') : t('movieForm.typeMovie'), tone: 'gold' })
+    if (item.genre) badges.push({ label: String(item.genre).split('/')[0].trim(), tone: 'muted' })
+    // Source d'import (TMDb / OMDb / TVmaze) — noms propres, non traduits.
+    const src = String(item.source || '').toLowerCase()
+    if (src === 'tmdb') badges.push({ label: 'TMDb', tone: 'muted' })
+    else if (src === 'omdb') badges.push({ label: 'OMDb', tone: 'muted' })
+    else if (src === 'tvmaze') badges.push({ label: 'TVmaze', tone: 'muted' })
+    if (isVerified('movie', item)) badges.push({ label: t('collection.verifiedBadge'), tone: 'check' })
     return badges.slice(0, 3)
   }
   const badges = []

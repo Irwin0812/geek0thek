@@ -35,10 +35,14 @@ CREATE TABLE IF NOT EXISTS users (
     -- d'ergonomie pour les comptes existants)
     share_vinyls   BOOLEAN      NOT NULL DEFAULT TRUE,
     share_comics   BOOLEAN      NOT NULL DEFAULT TRUE,
+    share_video_games BOOLEAN  NOT NULL DEFAULT TRUE,
+    share_books    BOOLEAN      NOT NULL DEFAULT TRUE,
+    share_tabletop BOOLEAN      NOT NULL DEFAULT TRUE,
+    share_movies   BOOLEAN      NOT NULL DEFAULT TRUE,
     -- Champs enrichis du profil (tous optionnels)
     avatar_url     TEXT,                       -- '/uploads/avatars/xxx.jpg' ou NULL
     -- Langue préférée de l'utilisateur (code ISO 639-1, défaut : anglais —
-    -- langue par défaut tant que l'utilisateur n'a pas fait de choix explicite)
+    -- appliquée tant que l'utilisateur n'a pas fait de choix explicite)
     language       VARCHAR(5)   NOT NULL DEFAULT 'en',
     -- Thème visuel préféré (dark / light / vinyl / comic / comic-books / pastel ;
     -- « cartoon » supprimé, mappé vers « comic-books » au boot par le back-end)
@@ -214,6 +218,327 @@ SELECT c.*, u.first_name, u.last_name
 FROM comics c
 JOIN users u ON u.id = c.user_id
 WHERE u.is_public = TRUE AND u.share_comics = TRUE;
+
+-- ------------------------------------------------------------
+-- Table VIDEO_GAMES (jeux vidéo) — même pattern que vinyls/comics :
+-- couvertures stockées LOCALEMENT dans <uploads>/games/ (téléchargement des
+-- URL distantes inclus, conversion WebP), date d'ajout métier added_date,
+-- vue publique public_games + flag users.share_video_games.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS video_games (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Chaîne d'accès locale (/uploads/games/xxx.ext) ou URL distante (http...)
+    cover_url     TEXT,
+    title         TEXT        NOT NULL,
+    platform      TEXT,
+    developer     TEXT,
+    publisher     TEXT,
+    release_year  INTEGER,
+    genre         TEXT,
+    -- « Format » / « Collection » (menus déroulants du formulaire jeu) : clés
+    -- normalisées INDÉPENDANTES de la langue — l'affichage est traduit côté
+    -- frontend. Nullable : menu vide = NULL.
+    format        VARCHAR(50),
+    collection    VARCHAR(50),
+    -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+    status        VARCHAR(50),
+    condition     VARCHAR(50),
+    -- Classification PEGI (3, 7, 12, 16, 18 ; null = non classé)
+    pegi          INTEGER,
+    -- Provenance de la fiche (manuel / steam / igdb…) + identifiants externes
+    source        VARCHAR(50),
+    external_id   TEXT,
+    steam_appid   BIGINT,
+    igdb_id       BIGINT,
+    -- Code-barres (EAN/UPC) du jeu physique (recherche / import par scan) —
+    -- même pattern que vinyls.barcode (migration « video_games.barcode »).
+    barcode       VARCHAR(20),
+    notes         TEXT,
+    -- Date d'ajout du jeu à la collection (défaut = jour de la création)
+    added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_video_games_user_id   ON video_games(user_id);
+CREATE INDEX IF NOT EXISTS idx_video_games_title     ON video_games(title);
+CREATE INDEX IF NOT EXISTS idx_video_games_platform  ON video_games(platform);
+CREATE INDEX IF NOT EXISTS idx_video_games_developer ON video_games(developer);
+CREATE INDEX IF NOT EXISTS idx_video_games_publisher ON video_games(publisher);
+CREATE INDEX IF NOT EXISTS idx_video_games_release_year ON video_games(release_year);
+CREATE INDEX IF NOT EXISTS idx_video_games_genre     ON video_games(genre);
+CREATE INDEX IF NOT EXISTS idx_video_games_format    ON video_games(format);
+CREATE INDEX IF NOT EXISTS idx_video_games_collection ON video_games(collection);
+CREATE INDEX IF NOT EXISTS idx_video_games_status    ON video_games(status);
+CREATE INDEX IF NOT EXISTS idx_video_games_condition ON video_games(condition);
+CREATE INDEX IF NOT EXISTS idx_video_games_pegi      ON video_games(pegi);
+CREATE INDEX IF NOT EXISTS idx_video_games_source    ON video_games(source);
+CREATE INDEX IF NOT EXISTS idx_video_games_external_id ON video_games(external_id) WHERE external_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_video_games_steam_appid ON video_games(steam_appid) WHERE steam_appid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_video_games_igdb_id   ON video_games(igdb_id) WHERE igdb_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_video_games_barcode   ON video_games(barcode) WHERE barcode IS NOT NULL;
+
+-- Trigger : updated_at de la table video_games
+DROP TRIGGER IF EXISTS trg_video_games_updated_at ON video_games;
+CREATE TRIGGER trg_video_games_updated_at
+    BEFORE UPDATE ON video_games
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ------------------------------------------------------------
+-- VUE : jeux vidéo des collections publiques (lecture seule)
+-- ------------------------------------------------------------
+CREATE OR REPLACE VIEW public_games AS
+SELECT g.*, u.first_name, u.last_name
+FROM video_games g
+JOIN users u ON u.id = g.user_id
+WHERE u.is_public = TRUE AND u.share_video_games = TRUE;
+
+-- ------------------------------------------------------------
+-- Table BOOKS_MAGAZINES (livres & magazines) — même pattern que
+-- vinyls/comics/video_games : UNE SEULE TABLE pour les deux types,
+-- distingués par `entry_type` ('book' | 'magazine') ; couvertures stockées
+-- LOCALEMENT dans <uploads>/books/ (téléchargement des URL distantes inclus,
+-- conversion WebP), date d'ajout métier added_date, vue publique
+-- public_books_magazines + flag users.share_books.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS books_magazines (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Chaîne d'accès locale (/uploads/books/xxx.ext) ou URL distante (http...)
+    cover_url     TEXT,
+    -- Type d'entrée : 'book' (livre) ou 'magazine' (numéro de magazine)
+    entry_type    VARCHAR(20) NOT NULL DEFAULT 'book'
+                   CHECK (entry_type IN ('book', 'magazine')),
+    title         TEXT        NOT NULL,
+    -- Nom de la série (livre) OU nom du magazine (ex. « Sciences et Vie »)
+    series_or_magazine TEXT,
+    -- Numéro du magazine (ex. « 4 », « HS 12 ») — null pour un livre
+    issue_number  TEXT,
+    -- Périodicité du magazine (Mensuel, Bimensuel, Trimestriel…) — null
+    -- pour un livre
+    periodicity   TEXT,
+    -- Date de parution complète (AAAA-MM-JJ) ou null
+    publication_date DATE,
+    -- Année de parution seule (menu déroulant du formulaire) ou null
+    release_year  INTEGER,
+    -- Auteur (livre) OU éditeur (magazine)
+    author_or_publisher TEXT,
+    -- ISBN (livre) OU ISSN (magazine) — unique par utilisateur
+    isbn_issn     VARCHAR(20),
+    genre         TEXT,
+    -- « Format » / « Collection » (menus déroulants du formulaire) : clés
+    -- normalisées INDÉPENDANTES de la langue — l'affichage est traduit côté
+    -- frontend. Nullable : menu vide = NULL.
+    format        VARCHAR(50),
+    collection    VARCHAR(50),
+    -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+    status        VARCHAR(50),
+    condition     VARCHAR(50),
+    notes         TEXT,
+    -- Date d'ajout du livre/magazine à la collection (défaut = jour de la
+    -- création)
+    added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_magazines_user_id   ON books_magazines(user_id);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_entry_type ON books_magazines(entry_type);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_title     ON books_magazines(title);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_series    ON books_magazines(series_or_magazine);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_author    ON books_magazines(author_or_publisher);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_genre     ON books_magazines(genre);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_format    ON books_magazines(format);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_collection ON books_magazines(collection);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_status    ON books_magazines(status);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_condition ON books_magazines(condition);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_release_year ON books_magazines(release_year);
+CREATE INDEX IF NOT EXISTS idx_books_magazines_publication_date ON books_magazines(publication_date);
+-- ISBN/ISSN unique par utilisateur (plusieurs NULL tolérés) : un même
+-- livre/magazine ne peut pas être ajouté deux fois dans la même collection,
+-- mais deux utilisateurs peuvent posséder le même titre.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_books_magazines_isbn_issn
+    ON books_magazines(user_id, isbn_issn) WHERE isbn_issn IS NOT NULL;
+
+-- Trigger : updated_at de la table books_magazines
+DROP TRIGGER IF EXISTS trg_books_magazines_updated_at ON books_magazines;
+CREATE TRIGGER trg_books_magazines_updated_at
+    BEFORE UPDATE ON books_magazines
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ------------------------------------------------------------
+-- VUE : livres & magazines des collections publiques (lecture seule)
+-- ------------------------------------------------------------
+CREATE OR REPLACE VIEW public_books_magazines AS
+SELECT b.*, u.first_name, u.last_name
+FROM books_magazines b
+JOIN users u ON u.id = b.user_id
+WHERE u.is_public = TRUE AND u.share_books = TRUE;
+
+-- ------------------------------------------------------------
+-- Table TABLETOP_GAMES (jeux de rôle / plateaux) — même pattern que
+-- vinyls/comics/video_games/books_magazines : UNE SEULE TABLE pour les deux
+-- types, distingués par `entry_type` ('boardgame' | 'rpg') ; couvertures
+-- stockées LOCALEMENT dans <uploads>/tabletop/ (téléchargement des URL
+-- distantes inclus, conversion WebP), date d'ajout métier added_date, vue
+-- publique public_tabletop_games + flag users.share_tabletop.
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS tabletop_games (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Chaîne d'accès locale (/uploads/tabletop/xxx.ext) ou URL distante (http...)
+    cover_url     TEXT,
+    -- Type d'entrée : 'boardgame' (jeu de plateau) ou 'rpg' (jeu de rôle)
+    entry_type    VARCHAR(20) NOT NULL DEFAULT 'boardgame'
+                   CHECK (entry_type IN ('boardgame', 'rpg')),
+    title         TEXT        NOT NULL,
+    -- Système JDR / univers (rpg) OU auteur / designer (boardgame)
+    system_or_designer TEXT,
+    publisher     TEXT,
+    -- Année de sortie seule (menu déroulant du formulaire) ou null
+    release_year  INTEGER,
+    -- Contraintes de jeu : joueurs min/max, durée de partie (minutes),
+    -- âge minimum (null = non renseigné)
+    players_min   INTEGER,
+    players_max   INTEGER,
+    playtime_minutes INTEGER,
+    min_age       INTEGER,
+    -- Genre (rpg) OU mécanique (boardgame)
+    genre_mechanic TEXT,
+    -- « Format » / « Collection » (menus déroulants du formulaire) : clés
+    -- normalisées INDÉPENDANTES de la langue — l'affichage est traduit côté
+    -- frontend. Nullable : menu vide = NULL.
+    format        VARCHAR(50),
+    collection    VARCHAR(50),
+    -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+    status        VARCHAR(50),
+    condition     VARCHAR(50),
+    -- Provenance de la fiche (manuel / bgg…) + identifiant externe générique
+    -- (ex. id BoardGameGeek)
+    source        VARCHAR(50),
+    external_id   TEXT,
+    notes         TEXT,
+    -- Date d'ajout du jeu à la collection (défaut = jour de la création)
+    added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_user_id   ON tabletop_games(user_id);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_entry_type ON tabletop_games(entry_type);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_title     ON tabletop_games(title);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_system    ON tabletop_games(system_or_designer);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_publisher ON tabletop_games(publisher);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_genre     ON tabletop_games(genre_mechanic);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_format    ON tabletop_games(format);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_collection ON tabletop_games(collection);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_status    ON tabletop_games(status);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_condition ON tabletop_games(condition);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_release_year ON tabletop_games(release_year);
+CREATE INDEX IF NOT EXISTS idx_tabletop_games_external_id ON tabletop_games(external_id) WHERE external_id IS NOT NULL;
+
+-- Trigger : updated_at de la table tabletop_games
+DROP TRIGGER IF EXISTS trg_tabletop_games_updated_at ON tabletop_games;
+CREATE TRIGGER trg_tabletop_games_updated_at
+    BEFORE UPDATE ON tabletop_games
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ------------------------------------------------------------
+-- VUE : jeux de rôle / plateaux des collections publiques (lecture seule)
+-- ------------------------------------------------------------
+CREATE OR REPLACE VIEW public_tabletop_games AS
+SELECT t.*, u.first_name, u.last_name
+FROM tabletop_games t
+JOIN users u ON u.id = t.user_id
+WHERE u.is_public = TRUE AND u.share_tabletop = TRUE;
+
+-- ------------------------------------------------------------
+-- Table MOVIES_SERIES (bibliothèque FILMS & SÉRIES) — même pattern que
+-- vinyls/comics/video_games/books_magazines/tabletop_games : UNE SEULE TABLE
+-- pour les deux types, distingués par `entry_type` ('movie' | 'series') ;
+-- couvertures stockées LOCALEMENT dans <uploads>/movies/ (téléchargement des
+-- URL distantes inclus, conversion WebP), date d'ajout métier added_date, vue
+-- publique public_movies_series + flag users.share_movies.
+-- NB : cette même migration est également appliquée automatiquement au
+-- démarrage de l'API (backend/src/config/db.js, tableau MIGRATIONS :
+-- « movies_series.table »).
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS movies_series (
+    id            BIGSERIAL PRIMARY KEY,
+    user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- Chaîne d'accès locale (/uploads/movies/xxx.ext) ou URL distante (http...)
+    cover_url     TEXT,
+    -- Type d'entrée : 'movie' (film) ou 'series' (série TV)
+    entry_type    VARCHAR(20) NOT NULL DEFAULT 'movie'
+                   CHECK (entry_type IN ('movie', 'series')),
+    title         TEXT        NOT NULL,
+    -- Titre original (langue d'origine de l'œuvre)
+    original_title TEXT,
+    -- Réalisateur (film) OU créateur / showrunner (série)
+    director_or_creator TEXT,
+    -- Année de sortie seule (menu déroulant du formulaire) ou null
+    release_year  INTEGER,
+    -- Durée (minutes) : film = durée totale ; série = durée moyenne d'un épisode
+    runtime_minutes INTEGER,
+    -- Nombre de saisons (série uniquement) — null pour un film
+    seasons_count INTEGER,
+    genre         TEXT,
+    -- « Format » / « Collection » (menus déroulants du formulaire) : clés
+    -- normalisées INDÉPENDANTES de la langue — l'affichage est traduit côté
+    -- frontend. Nullable : menu vide = NULL.
+    format        VARCHAR(50),
+    collection    VARCHAR(50),
+    -- « Statut » (À voir / En cours / Vu / Terminé / Wishlist…) et « État »
+    -- du support
+    status        VARCHAR(50),
+    condition     VARCHAR(50),
+    -- Identifiants externes des catalogues de référence (recherche /
+    -- pré-remplissage) : IMDB, TMDB, TVmaze
+    imdb_id       TEXT,
+    tmdb_id       TEXT,
+    tvmaze_id     TEXT,
+    -- Provenance de la fiche (manuel / imdb / tmdb…) + identifiant externe
+    -- générique
+    source        VARCHAR(50),
+    external_id   TEXT,
+    notes         TEXT,
+    -- Date d'ajout du film / de la série à la collection (défaut = jour de la
+    -- création)
+    added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_movies_series_user_id   ON movies_series(user_id);
+CREATE INDEX IF NOT EXISTS idx_movies_series_entry_type ON movies_series(entry_type);
+CREATE INDEX IF NOT EXISTS idx_movies_series_title     ON movies_series(title);
+CREATE INDEX IF NOT EXISTS idx_movies_series_director  ON movies_series(director_or_creator);
+CREATE INDEX IF NOT EXISTS idx_movies_series_genre     ON movies_series(genre);
+CREATE INDEX IF NOT EXISTS idx_movies_series_format    ON movies_series(format);
+CREATE INDEX IF NOT EXISTS idx_movies_series_collection ON movies_series(collection);
+CREATE INDEX IF NOT EXISTS idx_movies_series_status    ON movies_series(status);
+CREATE INDEX IF NOT EXISTS idx_movies_series_condition ON movies_series(condition);
+CREATE INDEX IF NOT EXISTS idx_movies_series_release_year ON movies_series(release_year);
+CREATE INDEX IF NOT EXISTS idx_movies_series_imdb_id   ON movies_series(imdb_id) WHERE imdb_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_movies_series_tmdb_id   ON movies_series(tmdb_id) WHERE tmdb_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_movies_series_tvmaze_id ON movies_series(tvmaze_id) WHERE tvmaze_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_movies_series_external_id ON movies_series(external_id) WHERE external_id IS NOT NULL;
+
+-- Trigger : updated_at de la table movies_series
+DROP TRIGGER IF EXISTS trg_movies_series_updated_at ON movies_series;
+CREATE TRIGGER trg_movies_series_updated_at
+    BEFORE UPDATE ON movies_series
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- ------------------------------------------------------------
+-- VUE : films & séries des collections publiques (lecture seule)
+-- ------------------------------------------------------------
+CREATE OR REPLACE VIEW public_movies_series AS
+SELECT m.*, u.first_name, u.last_name
+FROM movies_series m
+JOIN users u ON u.id = m.user_id
+WHERE u.is_public = TRUE AND u.share_movies = TRUE;
 
 -- ------------------------------------------------------------
 -- ENTITÉ ARTISTE (photo / logo d'artiste) — une ligne PAR NOM D'ARTISTE

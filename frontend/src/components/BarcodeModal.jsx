@@ -11,7 +11,7 @@ import { api } from '../services/api.js'
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 
 /**
- * Boîte de dialogue « Importer un Disque (#EAN/Mots clés) » : DEUX modes de
+ * Boîte de dialogue « Importer un Disque » : DEUX modes de
  * recherche qui coexistent à l'aide d'ONGLETS (même schéma que la modale BD
  * IsbnModal), sans conflit :
  *
@@ -69,9 +69,9 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
-  // Input de la requête mots-clés : au déclenchement de la recherche on lui
-  // retire le focus (blur) — le curseur texte ne reste pas clignoter dans le
-  // champ pendant l'appel API ni après un recliquage sur la zone.
+  // Champ de saisie mots-clés : au déclenchement de la recherche (« Rechercher »),
+  // le focus est retiré (blur) pour éviter que le curseur texte reste / reclignote
+  // de manière parasite dans l'input pendant la recherche ou après un re-clic.
   const queryInputRef = useRef(null)
 
   // ---- état partagé ----------------------------------------------------------
@@ -199,13 +199,11 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
       setError(t('barcodeModal.maxLenError'))
       return
     }
-    // Recherche réellement déclenchée : focus retiré de l'input — le curseur
-    // texte ne reste pas clignoter dans le champ pendant l'appel API ni après
-    // un recliquage sur la zone (l'utilisateur peut toujours recliquer pour
-    // modifier la requête).
-    if (queryInputRef.current) queryInputRef.current.blur()
     setError('')
     setResult(null)
+    // Focus retiré du champ dès le déclenchement : plus de curseur parasite
+    // (clignotement) dans l'input pendant la recherche ni après un re-clic.
+    queryInputRef.current?.blur()
     setSearching(true)
     try {
       // CASCADE STRICTE côté serveur : 1. Last.fm (prioritaire, jaquettes) ->
@@ -241,6 +239,20 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
     }
   }
 
+  // CHAMP VIDÉ -> RÉINITIALISATION IMMÉDIATE : dès que l'utilisateur efface
+  // entièrement la ligne de recherche, l'état « aucun résultat » / erreur
+  // disparaît (jamais de message résiduel sur une requête vide).
+  const onQueryChange = (value) => {
+    setQuery(value)
+    if (value.trim() === '') {
+      setHasSearched(false)
+      setError('')
+      setResult(null)
+      setWarnings([])
+      setProviders(null)
+    }
+  }
+
   const anyBusy = busy || searching
 
   // Badge « état par source » : found / not-found / not-configured / unavailable
@@ -260,17 +272,11 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
     )
   }
 
-  // Sous-titre de la fenêtre : état des sources configurées côté serveur
-  // (les sources absentes sont signalées pour expliquer une fiche partielle).
   const activeNames = [
     ...(sourcesActive.lastfm ? ['Last.fm'] : []),
     'MusicBrainz',
     ...(sourcesActive.discogs ? ['Discogs'] : []),
   ]
-  const subtitle =
-    tab === 'barcode'
-      ? t('barcodeModal.subtitleBarcode', { sources: activeNames.join(', ') })
-      : t('barcodeModal.subtitleQuery', { sources: activeNames.join(', ') })
 
   return (
     <div
@@ -281,7 +287,6 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
         <div className="flex items-start justify-between gap-4 mb-4">
           <div>
             <h2 className="text-lg font-extrabold text-white">{t('barcodeModal.title')}</h2>
-            <p className="text-sm text-slate-400 mt-0.5">{subtitle}</p>
           </div>
           <button onClick={close} className="btn-ghost !p-1.5" aria-label={t('common.close')}>✕</button>
         </div>
@@ -343,7 +348,7 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
                 className="input min-w-0"
                 placeholder={t('barcodeModal.queryPlaceholder')}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => onQueryChange(e.target.value)}
                 maxLength={300}
                 autoFocus
               />
@@ -351,13 +356,12 @@ export default function BarcodeModal({ open, onClose, onPrefill }) {
                 {searching ? t('common.searching') : t('common.search')}
               </button>
             </form>
-            <p className="text-[11px] text-slate-500 mt-1.5">
-              {t('barcodeModal.queryHint')}
-            </p>
-
-            {/* Aucun disque trouvé (404 géré en erreur ci-dessous) */}
+            {/* Aucun disque trouvé (404 géré en erreur ci-dessous) — affiché
+                UNIQUEMENT après une recherche effective (hasSearched) et jamais
+                sur un champ vide. Encadré d'alerte rouge/bordeaux subtil,
+                harmonisé avec les autres modales d'import. */}
             {!error && hasSearched && !result && !searching && (
-              <p className="mt-3 text-sm text-slate-500 bg-night-900/60 border border-night-600/60 rounded-lg px-3 py-2">
+              <p className="mt-3 text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
                 {t('barcodeModal.noResults')}
               </p>
             )}

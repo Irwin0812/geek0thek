@@ -23,6 +23,8 @@ import { useTranslation } from 'react-i18next'
  *
  * Props : mêmes attributs qu'un <input> standard (id, value, onChange,
  * placeholder, autoComplete, minLength, required, autoFocus, disabled).
+ * `inputRef` : référence vers l'<input> interne (permet au parent de vider
+ * la valeur DOM réelle, ex. pour contrer l'auto-remplissage navigateur).
  */
 export default function PasswordInput({
   id,
@@ -34,6 +36,7 @@ export default function PasswordInput({
   required,
   autoFocus,
   disabled,
+  inputRef,
 }) {
   const { t } = useTranslation()
   const [visible, setVisible] = useState(false)
@@ -41,6 +44,7 @@ export default function PasswordInput({
   return (
     <div className="relative">
       <input
+        ref={inputRef}
         id={id}
         className="input pr-10"
         type={visible ? 'text' : 'password'}

@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api, clearSession, getToken, saveSession } from './services/api.js'
 import Navbar from './components/Navbar.jsx'
+import ImpersonationBanner from './components/ImpersonationBanner.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
 import Login from './pages/Login.jsx'
 import Onboarding from './pages/Onboarding.jsx'
@@ -20,6 +21,14 @@ import AddVinyl from './pages/AddVinyl.jsx'
 import AdminUsers from './pages/AdminUsers.jsx'
 import ComicCollection from './pages/ComicCollection.jsx'
 import AddComic from './pages/AddComic.jsx'
+import Games from './pages/Games.jsx'
+import AddGame from './pages/AddGame.jsx'
+import BooksCollection from './pages/BooksCollection.jsx'
+import AddBook from './pages/AddBook.jsx'
+import Tabletop from './pages/Tabletop.jsx'
+import AddTabletop from './pages/AddTabletop.jsx'
+import MoviesCollection from './pages/MoviesCollection.jsx'
+import AddMovie from './pages/AddMovie.jsx'
 import Profile from './pages/Profile.jsx'
 import SharedLibraries from './pages/SharedLibraries.jsx'
 import SharedCollection from './pages/SharedCollection.jsx'
@@ -116,6 +125,48 @@ export default function App() {
         setUser(onboarded)
         return onboarded
       },
+      // IMPERSONATION (admin uniquement) : démarre l'incarnation d'un compte.
+      // Le backend a renvoyé { token, user } — le JWT porte la claim
+      // `impersonatedBy` (l'admin d'origine) et sub = id de la CIBLE ; le
+      // profil renvoyé est celui de la cible ENRICHIE des drapeaux
+      // `isImpersonating: true` + `impersonatedBy` (même forme que /users/me).
+      // On applique ce jeton à la session + le profil de la cible : la bannière
+      // « Impersonation en cours » + bouton « Quitter » s'affichent IMMÉDIATEMENT
+      // (setUser → re-rendu du contexte, sans F5 ni rechargement), et les pages
+      // se remontent (le key du <main> inclut user.id, cf. plus bas) pour
+      // recharger les collections de la cible. Le thème de la cible s'applique
+      // aussi (fidélité de l'expérience — même logique que login()).
+      impersonate: ({ token, user: targetUser }) => {
+        // Fusion défensive : si le backend renvoyait un profil sans les
+        // drapeaux d'impersonation, on les déduit du JWT courant (claim
+        // `impersonatedBy`) pour que la bannière s'affiche TOUJOURS.
+        let nextUser = targetUser
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1]))
+          if (!nextUser.isImpersonating && payload.impersonatedBy) {
+            nextUser = { ...nextUser, impersonatedBy: payload.impersonatedBy, isImpersonating: true }
+          }
+        } catch { /* jeton illisible : on garde le profil renvoyé tel quel */ }
+        saveSession({ token, user: nextUser })
+        switchTheme(nextUser.theme)
+        setUser(nextUser)
+        return nextUser
+      },
+      // IMPERSONATION : met fin à l'incarnation. Le backend a revérifié que
+      // l'admin d'origine existe encore et est toujours admin, puis renvoyé
+      // { token, user } avec un JWT NORMAL pour cet administrateur (SANS claim
+      // impersonatedBy) : la bannière disparaît IMMÉDIATEMENT (setUser →
+      // re-rendu du contexte, sans F5) et la session admin est restaurée.
+      stopImpersonate: ({ token, user: adminUser }) => {
+        // Fusion défensive : le profil de l'admin ne doit JAMAIS porter les
+        // drapeaux d'impersonation (le JWT renvoyé est normal) — on les purge
+        // pour que la bannière disparaisse même si un ancien état résidait.
+        const nextUser = { ...adminUser, isImpersonating: false, impersonatedBy: null }
+        saveSession({ token, user: nextUser })
+        switchTheme(nextUser.theme)
+        setUser(nextUser)
+        return nextUser
+      },
       refresh: async () => {
         const { user: current } = await api.users.me()
         saveSession({ token: getToken(), user: current })
@@ -176,7 +227,11 @@ export default function App() {
         {/* pb-20 : marge compensatoire du pied de page FIXÉ (Footer.jsx —
             fixed bottom-0) : le contenu ne passe jamais sous la barre. */}
         <main className="flex-1 pb-20">
-          <div key={location.pathname} className="animate-fadein">
+          {/* key = id du compte connecté + chemin : quand l'IMPERSONATION
+              change d'identité (admin -> cible, ou retour admin), la page se
+              REMONTE et recharge les collections du compte courant — même
+              comportement qu'une navigation de route. */}
+          <div key={`${user?.id ?? 'anon'}:${location.pathname}`} className="animate-fadein">
             <Routes>
               <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
               {/* Route défensive : l'onboarding est déjà rendu ci-dessus dès
@@ -206,6 +261,23 @@ export default function App() {
                 <Route path="/comics" element={<ComicCollection />} />
                 <Route path="/comics/nouveau" element={<AddComic />} />
                 <Route path="/comics/:id" element={<AddComic />} />
+                {/* Collection « Jeux vidéo » : liste + formulaire d'ajout / édition. */}
+                <Route path="/jeux-video" element={<Games />} />
+                <Route path="/jeux-video/nouveau" element={<AddGame />} />
+                <Route path="/jeux-video/:id" element={<AddGame />} />
+                {/* Collection « Livres / Magazines » : liste + formulaire d'ajout / édition. */}
+                <Route path="/livres-magazines" element={<BooksCollection />} />
+                <Route path="/livres-magazines/nouveau" element={<AddBook />} />
+                <Route path="/livres-magazines/:id" element={<AddBook />} />
+                {/* Collection « Jeux de Rôle / Plateau » : liste + formulaire d'ajout / édition. */}
+                <Route path="/jeux-plateau-jdr" element={<Tabletop />} />
+                <Route path="/jeux-plateau-jdr/nouveau" element={<AddTabletop />} />
+                <Route path="/jeux-plateau-jdr/:id" element={<AddTabletop />} />
+                {/* Collection « Films / Séries » : bibliothèque (repli propre sur 0
+                    tant que la table backend n'est pas migrée) + route d'ajout. */}
+                <Route path="/films-series" element={<MoviesCollection />} />
+                <Route path="/films-series/nouveau" element={<AddMovie />} />
+                <Route path="/films-series/:id" element={<AddMovie />} />
                 <Route path="/vinyles/nouveau" element={<AddVinyl />} />
                 <Route path="/vinyles/:id" element={<AddVinyl />} />
                 <Route path="/admin/users" element={
@@ -225,9 +297,8 @@ export default function App() {
         {/* BOUTON « MISE À JOUR DISPONIBLE » GLOBAL : monté une SEULE fois dans
             le layout (frère de TopButton) — présent sur toutes les pages
             authentifiées, jamais à l'intérieur d'une modale. N'apparaît QUE si
-            /api/version indique updateAvailable = TRUE (SHA local embarqué ≠
-            dernier commit main GitHub) ; disparaît automatiquement après
-            `docker compose pull && docker compose up -d --remove-orphans`. */}
+            /api/version indique updateAvailable = TRUE (commit déployé ≠ HEAD
+            GitHub) ; disparaît automatiquement après une mise à jour effective. */}
         {user && <UpdateButton />}
         <Footer />
       </div>

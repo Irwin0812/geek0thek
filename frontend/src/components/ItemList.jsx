@@ -16,6 +16,7 @@ import {
   resolveImageUrl,
 } from './listData.js'
 import { CheckIcon, CCIcon, HeartIcon, MoreIcon } from './icons.jsx'
+import CoverImage from './CoverImage.jsx'
 
 /**
  * Ligne compacte de la vue en liste :
@@ -81,7 +82,20 @@ const Row = memo(function Row({ type, item, actions, onAction, onDetail, showTit
   const badges = itemBadges(type, item, t)
   const src = resolveImageUrl(type, item.coverUrl)
   const title = item.title
-  const subtitle = type === 'vinyl' ? item.artist : item.authors
+  const subtitle =
+    type === 'vinyl'
+      ? item.artist
+      : type === 'game'
+        ? item.developer
+        : type === 'book'
+          ? item.entryType === 'magazine'
+            ? [item.seriesOrMagazine, item.issueNumber ? t('collection.issueBadge', { number: item.issueNumber }) : null].filter(Boolean).join(' · ')
+            : item.authorOrPublisher || item.seriesOrMagazine
+          : type === 'tabletop'
+            // ⚠ L'ÉDITEUR (publisher) n'est plus affiché sur les tuiles JDR /
+            // plateau (masqué à la demande) — seul le système / designer reste.
+            ? item.systemOrDesigner
+            : item.authors
   const initial = (title || '?').trim().charAt(0).toUpperCase() || '?'
 
   const stop = (fn) => (e) => {
@@ -105,19 +119,15 @@ const Row = memo(function Row({ type, item, actions, onAction, onDetail, showTit
         {/* Miniature */}
         <div
           className={`shrink-0 overflow-hidden rounded-md border border-night-600 bg-night-900 ${
-            type === 'vinyl' ? 'h-11 w-11' : 'h-14 w-[38px]'
+            type === 'comic' ? 'h-14 w-[38px]' : 'h-11 w-11'
           }`}
         >
+          {/* Lettrine UNIQUEMENT si aucune image n'existe en base : une image
+              présente (URL valide) ne retombe jamais sur l'initiale — si son
+              chargement échoue, CoverImage se retire proprement (état React,
+              jamais un style inline qui survivrait à un re-rendu). */}
           {src ? (
-            <img
-              src={src}
-              alt=""
-              loading="lazy"
-              className="h-full w-full object-cover"
-              onError={(e) => {
-                e.currentTarget.style.visibility = 'hidden'
-              }}
-            />
+            <CoverImage src={src} alt="" className="h-full w-full object-cover" />
           ) : (
             <div
               className={`grid h-full w-full place-items-center font-bold text-gold-400 ${

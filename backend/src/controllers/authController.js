@@ -43,7 +43,8 @@ function publicUser(row) {
     // changé ses identifiants de première installation (onboarding forcé).
     mustChangePassword: row.must_change_password === true,
     // Langue préférée (code ISO 639-1) : « en » en dépit de toute valeur NULL
-    // résiduelle (la colonne est NOT NULL DEFAULT 'en' depuis la migration).
+    // résiduelle (la colonne est NOT NULL DEFAULT 'en' depuis la migration
+    // users.language-default-en).
     language: row.language || 'en',
     // Thème visuel préféré (cf. THEMES) : « dark » en dépit de toute valeur
     // NULL résiduelle (la colonne est NOT NULL DEFAULT 'dark' depuis la
@@ -91,6 +92,17 @@ async function login(req, res, next) {
     const valid = user ? await bcrypt.compare(String(password), user.password_hash) : false;
     if (!valid) {
       return res.status(401).json({ error: 'Identifiants incorrects.' });
+    }
+
+    // SUIVI DE CONNEXION (colonne « Statut » de la page admin) : dernière
+    // connexion réussie horodatée dès que les identifiants sont validés —
+    // avant l'étape 2FA éventuelle, pour ne jamais perdre le suivi si
+    // l'utilisateur abandonne la vérification TOTP. Non bloquant : un échec
+    // de cette écriture ne doit JAMAIS empêcher la connexion.
+    try {
+      await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+    } catch (err) {
+      console.error('[auth] login — échec du suivi last_login_at :', err.message);
     }
 
     // 2FA ACTIVÉE : première étape validée (login + mot de passe corrects) —
@@ -299,9 +311,13 @@ async function resetPassword(req, res, next) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: 'Lien de réinitialisation déjà utilisé.' });
       }
+      // SUIVI DE RÉINITIALISATION (colonne « Statut » de la page admin) :
+      // password_reset_at horodate la DERNIÈRE réinitialisation du mot de
+      // passe via lien sécurisé — dans la même transaction que le changement
+      // de mot de passe (jamais l'un sans l'autre).
       await client.query(
         `UPDATE users SET password_hash = $1, must_change_password = FALSE,
-         password_changed_at = now() WHERE id = $2`,
+         password_changed_at = now(), password_reset_at = now() WHERE id = $2`,
         [passwordHash, reset.user_id]
       );
       await client.query('COMMIT');
@@ -321,9 +337,19 @@ async function resetPassword(req, res, next) {
 /**
  * GET /api/auth/me
  * Profil de l'utilisateur connecté (membre du middleware authenticate).
+ * Impersonation : si la session porte la claim `impersonatedBy` (JWT délivré
+ * par POST /api/admin/impersonate/:userId), le profil renvoyé est celui de la
+ * CIBLE, enrichi de `impersonatedBy` ({ id, login } de l'admin d'origine) et
+ * `isImpersonating: true` — le frontend affiche alors la bannière
+ * « Impersonation en cours » avec le bouton « Quitter ».
  */
 function me(req, res) {
-  return res.json({ user: publicUser(req.user) });
+  const user = publicUser(req.user);
+  if (req.impersonatedBy) {
+    user.impersonatedBy = req.impersonatedBy;
+    user.isImpersonating = true;
+  }
+  return res.json({ user });
 }
 
 const LOGIN_RE = /^[a-zA-Z0-9._-]{2,80}$/;
@@ -411,4 +437,4 @@ async function onboarding(req, res, next) {
   }
 }
 
-module.exports = { login, me, onboarding, verifyTotpCode, forgotPassword, resetPassword };
+module.exports = { login, me, onboarding, verifyTotpCode, forgotPassword, resetPassword, publicUser };

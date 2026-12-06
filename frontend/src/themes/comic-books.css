@@ -7,26 +7,6 @@
    Même logique de variables que les autres thèmes (cf. comic.css).
    ============================================================ */
 
-/* ------------------------------------------------------------
-   TYPOGRAPHIE LOCALE (@font-face) — EXCLUSIF AU THÈME « COMIC BOOKS » :
-     - Matcha Style -> police des TITRES + SOUS-TITRES du Dashboard et des
-       bibliothèques (pages de collections / bibliothèques partagées),
-       appliquée via les variables --comic-title-font / --cb-subtitle-font
-       ci-dessous. SCELLÉ sous [data-theme='comic-books'] : aucun autre thème
-       n'est touché, et les TUILES (.card[data-card] — VinylCard / ComicCard /
-       GroupCard), la NAVBAR (.cb-navbar) et le FOOTER (.cb-footer) sont
-       STRICTEMENT EXCLUS (aucun sélecteur ci-dessous ne les atteint).
-   La .ttf est servie par le build Vite depuis ./public/fonts (volume local)
-   sous /fonts/... — même mécanisme que les autres assets de public/.
-   ------------------------------------------------------------ */
-@font-face {
-  font-family: 'Matcha Style';
-  src: url('/fonts/MatchaStyle.ttf') format('truetype');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root,
 [data-theme='comic-books'] {
   /* Chemin absolu de la photo du thème (fichier public/img/bg_comics.jpg,
@@ -68,11 +48,7 @@
   --app-font: 'Trebuchet MS', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
   /* Lettrage des titres de Dashboard (« case de BD ») : Bangers (Google Fonts,
      cf. index.html) avec repli Impact — typographie comics US canonique. */
-  --comic-title-font: 'Matcha Style', 'Bangers', 'Arial Black', Impact, 'Franklin Gothic Bold', sans-serif;
-  /* Police des SOUS-TITRES du Dashboard + des bibliothèques (sections « Disques » /
-     « Bandes dessinées », sous-titres d'en-tête de pages) : Matcha Style — même
-     famille que les titres, repli Bangers/Impact. TUILES, NAVBAR et FOOTER exclus. */
-  --cb-subtitle-font: 'Matcha Style', 'Bangers', 'Arial Black', Impact, 'Franklin Gothic Bold', sans-serif;
+  --comic-title-font: 'Bangers', 'Arial Black', Impact, 'Franklin Gothic Bold', sans-serif;
   --body-font-weight: 500; /* corps texte renforcé : ton « BD » */
   --body-letter-spacing: 0.01em;
   --input-bg: #fffdf5;
@@ -91,6 +67,18 @@
   --menu-pop-bg: #fffdf5;
   --menu-pop-shadow: #191105;
   --card-bg: #ffffff; /* tuiles / cartes : papier blanc franc — contraste maximal sur bg_comics.jpg */
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou. */
+  --navbar-dropdown-bg: #ffffff;
+  /* Fond OPAQUE du menu mobile (lg:hidden) : planche bleu électrique profonde
+     pleine (assortie à la barre), sans transparence. */
+  --navbar-mobile-menu-bg: #002fa6;
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #ffffff;
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : papier blanc franc — aucune transparence ni flou,
+     les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #ffffff;
   --card-border: #191105;
   --card-blur: 0px;
   /* Ombres décalées sans flou = esprit « case de BD ».
@@ -592,6 +580,23 @@
   border-color: #191105 !important;
 }
 
+/* --- ÉTATS ACTIFS / OUVERTS DES MENUS DÉROULANTS : jamais de texte sombre sur
+    fond noir. L'élément ACTIF (NavLink .bg-night-700) et la rangée de bascule
+    OUVERTE (.bg-night-700/60) repassent en TAMPON JAUNE « splash » + ENCRE noire :
+    la règle de base .cb-navbar .card ci-dessus force l'encre sur le texte, mais le
+    fond night-700 (quasi noir) restait → texte sombre sur fond noir illisible.
+    Matching par TOKEN COMPLET (~=) : ne vise QUE les états actifs/ouverts réels,
+    PAS l'utilitaire hover:bg-night-700/60 (toujours présent dans la liste de
+    classes, effet uniquement au survol). Spécificité 0,4,x > règle de base ET >
+    utilitaires Tailwind : contraste élevé et lecture immédiate. */
+[data-theme='comic-books'] .cb-navbar .card a[class~='bg-night-700'],
+[data-theme='comic-books'] .cb-navbar .card button[class~='bg-night-700'],
+[data-theme='comic-books'] .cb-navbar .card a[class~='bg-night-700/60'],
+[data-theme='comic-books'] .cb-navbar .card button[class~='bg-night-700/60'] {
+  background-color: var(--cb-yellow);
+  color: #191105;
+}
+
 /* --- BARRE BASSE : pied de page rouge comic, cadre de la barre haute --- */
 [data-theme='comic-books'] .cb-footer {
   background: var(--cb-red);
@@ -621,6 +626,18 @@
     -2px 2px 0 #191105,
     2px 2px 0 #191105,
     6px 6px 0 #e11d48; /* ombre dure ROUGE COMIC (accent de la charte) */
+}
+
+/* ============================================================
+   TITRES DE BIBLIOTHÈQUES SUR UNE SEULE LIGNE (Comic Books)
+   white-space: nowrap + taille fluide clamp() : les titres longs
+   (« MES LIVRES / MAGAZINES », « MES JDR / PLATEAU », « MES FILMS / SÉRIES »)
+   ne débordent plus ni ne retournent à la ligne — alignement visuel avec
+   « MES BD » et « MES JEUX VIDÉO ». Plafonné à 1.875rem (= md:text-3xl).
+   ============================================================ */
+[data-theme='comic-books'] .cb-page-title {
+  white-space: nowrap;
+  font-size: clamp(1.3rem, 0.85rem + 2.3vw, 1.875rem);
 }
 
 /* === CARTOUCHE D'ACTIONS « CASE DE BD » (barres d'actions des collections ET
@@ -724,6 +741,44 @@
 }
 [data-theme='comic-books'] .cb-alphabet button:not([aria-pressed='true']):hover {
   background: #fff3c4;
+}
+
+/* --- DROPDOWN « --- Affichage --- » (bouton de tête de la barre alphabétique) :
+    fond sombre contrasté + texte clair. Le <select> hérite de
+    LEADING_SELECT_ACCENT_CLS (bg = color-mix accent 14 % sur transparent,
+    text-white) — sous Comic Books, --accent-strong vaut #ffd21f (jaune), d'où
+    un texte blanc sur fond jaune pâle illisible. Fond sombre #1e2433 + texte
+    #f8fafc appliqués au bouton ET aux options du menu déroulant. Ciblage
+    strictement [data-theme='comic-books'] : Bandes Dessinées (data-theme='comic')
+    et les autres thèmes restent intacts. */
+[data-theme='comic-books'] .cb-alphabet select {
+  background-color: #1e2433;
+  color: #f8fafc;
+}
+[data-theme='comic-books'] .cb-alphabet select option {
+  background-color: #1e2433;
+  color: #f8fafc;
+}
+
+/* --- BOUTON « BIBLIOTHÈQUE » (fin de la barre alphabétique) : ROSE FLASH.
+    Le libellé reprend le rose flash de la charte (--cb-flash-pink #ff2d95,
+    même teinte que les caractères actifs data-has-matches) — contraste net sur
+    le papier blanc de la barre (ratio ~4:1, texte en gras). L'état ACTIF (filtre
+    levé) repasse au tampon jaune « splash » + ENCRE noire (cohérent avec les
+    lettres sélectionnées) ; le focus clavier porte un anneau rose. !important :
+    écrase la règle générique .cb-alphabet-library:disabled de src/index.css
+    (couleur = --accent-strong jaune) et toute règle de thème ultérieure. */
+[data-theme='comic-books'] .cb-alphabet .cb-alphabet-library:disabled {
+  color: var(--cb-flash-pink) !important;
+}
+[data-theme='comic-books'] .cb-alphabet .cb-alphabet-library[aria-pressed='true'] {
+  background: var(--cb-yellow) !important;
+  color: #191105 !important;
+  border: 2px solid #191105;
+  box-shadow: 2px 2px 0 #191105;
+}
+[data-theme='comic-books'] .cb-alphabet .cb-alphabet-library:focus-visible {
+  --tw-ring-color: var(--cb-flash-pink);
 }
 
 /* --- FENÊTRES MODALES : liseré tricolore « case de BD » en haut — indépendant
@@ -927,6 +982,27 @@
   paint-order: stroke fill;
 }
 
+/* ── TUILES DE GROUPE « MES BD » (séries) / « MES DISQUES » (artistes) — GroupCard
+    (data-card="group") : l'image DÉDIÉE de la série / de l'artiste remplit TOUTE
+    la tuile (object-cover, pleine hauteur et largeur) et le titre + compteur
+    (« Astérix » / « 2 albums sur 14 albums », « ABBA » / « 1 disque ») vivent en
+    BAS par-dessus un DÉGRADÉ SOMBRE LISIBLE — même rendu que le thème Geek0thek.
+    PROBLÈME : la règle générique ci-dessus force background-color ENCRE SOLIDE
+    (#191105) sur tout [class*="gradient"] / [class*="from-night"]. Sur le bandeau
+    dégradé du bas (bg-gradient-to-t … to-transparent), cela transforme la partie
+    TRANSPARENTE du dégradé en bloc ENCRE PLEIN → « image limitée en haut + bloc
+    noir plein en bas ». On remet le fond de CE SEUL bandeau à TRANSPARENT pour que
+    le dégradé (background-image, inchangé) reste lisible : fondu transparent →
+    sombre en bas, texte blanc/crème par-dessus. Ciblage .card[data-card='group']
+    [class*='to-transparent'] : ne vise QUE le bandeau du bas des tuiles de groupe
+    (seul élément portant to-transparent) — jamais les autres cartes ni les autres
+    thèmes. BORDURES ENCRE 3 px + OMBRE « case » (règle .card) et fond BLEU
+    ÉLECTRIQUE (règle .card[data-card]) CONSERVÉS ; traductions fr/en/nl/de/it/es
+    inchangées (seul le fond du bandeau change). */
+[data-theme='comic-books'] .card[data-card='group'] [class*='to-transparent'] {
+  background-color: transparent;
+}
+
 /* C) Panneau mobile de la barre haute (liste ☮ sous lg:hidden) : planche
    bleu électrique PROFOND assortie, au lieu du voile night-900 d'origine —
    bordure supérieure conservée par-dessus en liseré encre net. */
@@ -1046,6 +1122,59 @@
   color: var(--cb-royal);
 }
 
+/* ============================================================
+   PANNEAU « OPTIONS D'AFFICHAGE » (⚙ — ViewToolbar.jsx, classe d'ancre
+   .lib-coll-options posée sur le panneau PORTALÉ dans <body>).
+   Le panneau est une .card = PAPIER BLANC du thème, mais son contenu
+   (libellés text-slate-400/500, interrupteurs bg-night-700) était pensé pour
+   un fond sombre : libellés TROP PÂLES sur le papier + toggle désactivé tout
+   NOIR. Ré-ancrage « case de BD » :
+     * libellés (en-tête « OPTIONS D'AFFICHAGE », sections « TYPE D'IMAGE » /
+       « CARTES », libellés des options Bannière / Logo / Vignettes /
+       Afficher le titre / Afficher l'année / Carte à jouer) → ENCRE du thème ;
+     * interrupteur DÉSACTIVÉ (aria-checked='false') : plateau CRÈME + liseré
+       ENCRE + pastille claire — lisible et cohérent avec la charte (au lieu du
+       fond night-700 quasi noir) ; l'état ACTIF (bg-gold-500) est conservé.
+   Ciblage .lib-coll-options : inerte ailleurs (aucun autre élément ne porte
+   cette classe). ============================================================ */
+
+/* Libellés du panneau : ENCRE quasi-noire (au lieu de slate-400/500, trop pâle
+   sur le papier blanc). Spécificité 0,3,x > utilitaires Tailwind .text-slate-*. */
+[data-theme='comic-books'] .lib-coll-options span {
+  color: #191105;
+}
+/* Boutons d'options (Bannière / Logo / Vignettes / toggles) : encre ; l'état
+   ACTIF (bg-gold-500/15 text-gold-300) repasse en tampon jaune + encre. */
+[data-theme='comic-books'] .lib-coll-options button {
+  color: #191105;
+}
+[data-theme='comic-books'] .lib-coll-options button[class*='bg-gold-500'] {
+  background-color: var(--cb-yellow);
+  color: #191105;
+}
+/* Survol des options : clair-jaune « splash » (au lieu du voile night-700) —
+   l'option ACTIVE (bg-gold-500/15) conserve son tampon jaune au survol. */
+[data-theme='comic-books'] .lib-coll-options button:not([class*='bg-gold-500']):hover {
+  background-color: #fff3c4;
+}
+/* Bouton « Réinitialiser » (text-gold-400) : ambré soutenu lisible sur papier. */
+[data-theme='comic-books'] .lib-coll-options button[class*='text-gold-400'] {
+  color: #a16207;
+}
+/* Interrupteur DÉSACTIVÉ (aria-checked='false') : plateau CRÈME + liseré ENCRE
+   (au lieu de bg-night-700 border-night-500 = tout noir sur le papier). */
+[data-theme='comic-books'] .lib-coll-options button[role='switch'][aria-checked='false'] > span:first-of-type {
+  background-color: var(--bg-raised);
+  border-color: #191105;
+}
+/* Pastille de l'interrupteur : claire + liseré encre — visible sur le plateau
+   crème (désactivé) ET sur le jaune or (activé). La pastille est le span
+   IMBRIQUÉ dans le plateau (descendant strict, pas le plateau lui-même). */
+[data-theme='comic-books'] .lib-coll-options button[role='switch'] > span[class*='rounded-full'] > span[class*='rounded-full'] {
+  background-color: #fffdf5;
+  border: 2px solid #191105;
+}
+
 /* BOUTON D'ÉTAT « autorisé » : interrupteur en ROSE FLASH. */
 [data-theme='comic-books'] .lib-shared button[role='switch'][aria-checked='true'] {
   background-color: var(--cb-flash-pink);
@@ -1055,56 +1184,6 @@
    JAMAIS touché. */
 [data-theme='comic-books'] .lib-shared span[class*='text-emerald-300'] {
   color: var(--cb-flash-pink);
-}
-
-/* ============================================================
-    MATCHA STYLE — TITRES + SOUS-TITRES (thème « Comic Books »)
-    Police locale « Matcha Style » (@font-face en tête de fichier, servie
-    depuis /fonts/MatchaStyle.ttf par le build Vite) appliquée aux :
-      * TITRES du Dashboard : « Bonjour, xxx » (.font-comic-title) + titre de
-        section « Derniers ajouts » (h2 .font-comic-title) ;
-      * SOUS-TITRES du Dashboard : sections « Disques » / « Bandes dessinées »
-        (h3 des <section> du Dashboard — jamais dans une tuile) ;
-      * TITRES + SOUS-TITRES des BIBLIOTHÈQUES : pages de collections
-        (.cb-page-title — « Mes Disques » / « Mes BD » / vue partagée), titres
-        de groupe niveau 2 (.cb-group-title — Artiste / Série) et sous-titres
-        d'en-tête de pages (header p des pages de collection).
-    EXCLUSIONS STRICTES (aucun sélecteur ci-dessous ne les atteint) :
-      * TUILES : .card[data-card] (VinylCard / ComicCard / GroupCard — cartes
-        ET dossiers parents) — leurs <h3> vivent dans un [data-card], exclus
-        par :not([data-card]) ;
-      * NAVBAR (.cb-navbar) et FOOTER (.cb-footer) : jamais ciblés.
-    SCELLÉ en FIN DE FICHIER sous [data-theme='comic-books'] : dernière règle
-    du thème = ne perd jamais (gagne sur les utilitaires Tailwind du JSX).
-    ============================================================ */
-
-/* TITRES DU DASHBOARD (« Bonjour, xxx » + « Derniers ajouts ») : Matcha Style. */
-[data-theme='comic-books'] .font-comic-title {
-  font-family: var(--comic-title-font); /* = 'Matcha Style', Bangers, Impact… */
-}
-
-/* SOUS-TITRES DU DASHBOARD (sections « Disques » / « Bandes dessinées », h3 des
-   <section> du Dashboard) : Matcha Style. Les h3 de tuiles vivent dans un
-   [data-card] → exclus par :not([data-card]) ; les h3 des modales ([role=dialog])
-   et des menus (navbar) ne sont pas des descendants de <section>. */
-[data-theme='comic-books'] main section h3:not([data-card]):not([data-card] *) {
-  font-family: var(--cb-subtitle-font); /* = 'Matcha Style', Bangers, Impact… */
-}
-
-/* TITRES DES PAGES DE COLLECTION / BIBLIOTHÈQUES (« Mes Disques » / « Mes BD » /
-   vue partagée) + TITRES DE GROUPE (Artiste / Série) : Matcha Style. Ces
-   accroches ne vivent JAMAIS dans les tuiles : aucune tuile n'est modifiée. */
-[data-theme='comic-books'] .cb-page-title,
-[data-theme='comic-books'] .cb-group-title {
-  font-family: var(--comic-title-font); /* = 'Matcha Style', Bangers, Impact… */
-}
-
-/* SOUS-TITRES D'EN-TÊTE DES PAGES DE COLLECTION (header p — ex. mention de la
-   vue partagée) : Matcha Style. La NAVBAR est un <header class="cb-navbar">
-   PORTANT DES <p> DANS SES MENUS DÉROULANTS → exclue par :not(.cb-navbar) ;
-   le FOOTER n'est pas un <header> : ni l'un ni l'autre ne sont touchés. */
-[data-theme='comic-books'] header:not(.cb-navbar) p {
-  font-family: var(--cb-subtitle-font); /* = 'Matcha Style', Bangers, Impact… */
 }
 
 

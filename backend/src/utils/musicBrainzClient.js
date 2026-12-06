@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const env = require('../config/env');
-const { convertToWebP, createTtlCache } = require('./imageProcessor');
+const { convertToWebP, imageQualityInfo, createTtlCache } = require('./imageProcessor');
 
 // ------------------------------------------------------------
 // Configuration
@@ -670,18 +670,28 @@ const MIME_TO_EXT = {
  * pour le téléchargement des couvertures BD (./uploads/comics).
  *
  * ⚙ CONVERSION WEBP : l'image est systématiquement convertie en WebP
- * (qualité 82, max 1000×1000 px) AVANT écriture — seul le format compressé
+ * (qualité 85, max 1000×1000 px) AVANT écriture — seul le format compressé
  * est conservé sur le volume (gain de disque + poids réseau réduit pour les
  * clients). Si la conversion échoue (image exotique), on retombe sur le
  * format d'origine : l'image n'est jamais perdue.
+ *
+ * ⚙ DIMENSIONS / BASSE RÉSOLUTION : les dimensions NATIVES de l'image
+ * téléchargée sont mesurées (sharp metadata) et renvoyées avec le chemin —
+ * `isLowRes` est vrai si la largeur OU la hauteur < 500 px (couverture
+ * pixelisée à l'affichage, jamais d'upscaling). L'appelant (contrôleur)
+ * expose ces valeurs dans la réponse API (width/height/isLowRes).
  * @param {string} url         URL http(s) de l'image
  * @param {string} subDir      sous-dossier relatif à env.uploadDir (ex. "vinyls")
  * @param {string} [fallbackExt] extension si le Content-Type est inconnu
  *   (utilisée uniquement en repli quand la conversion WebP échoue)
+ * @param {object} [metaOut]   objet OPTIONNEL rempli avec `{ width, height,
+ *   isLowRes }` (dimensions natives mesurées sur le buffer source ; null si
+ *   l'image est illisible par sharp). Permet aux contrôleurs d'exposer la
+ *   basse résolution dans la réponse API SANS changer la signature de retour.
  * @returns {Promise<string>} chemin d'accès local "/uploads/<subDir>/<fichier>"
  * @throws {Error} si l'URL est invalide ou si le téléchargement échoue.
  */
-async function downloadCoverImageToDir(url, subDir, fallbackExt = '.jpg') {
+async function downloadCoverImageToDir(url, subDir, fallbackExt = '.jpg', metaOut) {
   const source = String(url || '').trim();
   if (!/^https?:\/\//i.test(source)) {
     throw new Error("URL d'image invalide.");
@@ -709,7 +719,12 @@ async function downloadCoverImageToDir(url, subDir, fallbackExt = '.jpg') {
     .trim()
     .toLowerCase();
 
-  // Conversion WebP (qualité 82, max 1000×1000 px) — seul le format
+  // Dimensions NATIVES + détection basse résolution (largeur OU hauteur
+  // < 500 px -> couverture pixelisée à l'affichage) : mesurées sur le buffer
+  // SOURCE, avant toute conversion (non bloquant — null si illisible).
+  const quality = await imageQualityInfo(buffer);
+
+  // Conversion WebP (qualité 85, max 1000×1000 px) — seul le format
   // compressé est stocké. En cas d'échec de conversion, repli sur le
   // format d'origine (l'image n'est jamais perdue).
   let finalBuffer = buffer;
@@ -725,18 +740,28 @@ async function downloadCoverImageToDir(url, subDir, fallbackExt = '.jpg') {
   const dir = path.join(env.uploadDir, subDir);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, filename), finalBuffer);
+
+  // Dimensions natives remises à l'appelant via l'objet optionnel metaOut
+  // (jamais bloquant : null si l'image est illisible par sharp).
+  if (metaOut && typeof metaOut === 'object') {
+    metaOut.width = quality ? quality.width : null;
+    metaOut.height = quality ? quality.height : null;
+    metaOut.isLowRes = Boolean(quality && quality.isLowRes);
+  }
   return `/uploads/${subDir}/${filename}`;
 }
 
 /**
  * Télécharge une image distante (ex. Cover Art Archive) et la stocke
  * LOCALEMENT sur le volume de uploads (./uploads/vinyls).
+ * @param {object} [metaOut] objet optionnel rempli avec `{ width, height,
+ *   isLowRes }` (dimensions natives — cf. downloadCoverImageToDir).
  * @returns {Promise<string>} chemin d'accès local "/uploads/vinyls/<fichier>"
  * @throws {MusicBrainzError} si l'URL est invalide ou si le téléchargement échoue.
  */
-async function downloadRemoteCover(sourceUrl) {
+async function downloadRemoteCover(sourceUrl, metaOut) {
   try {
-    return await downloadCoverImageToDir(sourceUrl, 'vinyls');
+    return await downloadCoverImageToDir(sourceUrl, 'vinyls', '.jpg', metaOut);
   } catch (err) {
     throw new MusicBrainzError(
       `Téléchargement de la jaquette impossible (${err.message}).`,

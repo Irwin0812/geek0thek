@@ -21,7 +21,7 @@ const {
   removeSeriesImageGlobally,
 } = require('../utils/seriesService');
 const { canEditItem, canConsult } = require('../middlewares/auth');
-const { convertFileToWebP } = require('../utils/imageProcessor');
+const { convertFileToWebP, imageQualityInfoFromFile, resolveSharpenOption } = require('../utils/imageProcessor');
 // Service GÉNÉRIQUE de nettoyage des fichiers d'image uploadés (suppression
 // physique + orphan check) — partagé par toutes les entités (BD, vinyle,
 // artiste, avatar, futures collections).
@@ -149,7 +149,9 @@ async function resolveComicSeriesImage(req, existingImage = null) {
     // convertFileToWebP renvoie le chemin d'origine — l'image n'est jamais
     // perdue). On MUTER seriesFile.path pour que TOUS les nettoyages en aval
     // (removeUnusedSeriesFiles / rmSync(f.path)) suppriment bien le bon fichier.
-    seriesFile.path = await convertFileToWebP(seriesFile.path);
+    // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+    // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+    seriesFile.path = await convertFileToWebP(seriesFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
     return localSeriesFilePath(seriesFile);
   }
 
@@ -278,8 +280,22 @@ async function syncSeriesEntity(
 function normalizeStoredCoverPath(value) {
   const raw = String(value || '').trim();
   if (/^https?:\/\//i.test(raw)) {
-    const idx = raw.indexOf('/uploads/');
-    return idx >= 0 ? raw.slice(idx) : raw;
+    // URL complète servie PAR CE SITE (http://…/uploads/comics/…) : on ne garde
+    // que le chemin local. ⚠ On retire l'origine UNIQUEMENT si le CHEMIN de
+    // l'URL commence par "/uploads/" — une vraie URL distante dont le chemin
+    // CONTIENT "/uploads/" (ex. https://static.tvmaze.com/uploads/images/…jpg)
+    // est conservée telle quelle pour être téléchargée. L'ancien
+    // indexOf('/uploads/') la tronquait en faux chemin local
+    // ("/uploads/images/…") : plus reconnue comme URL http(s), elle retombait
+    // sur « chemin inconnu » -> null, et l'affiche importée était perdue au
+    // profit de la lettrine.
+    // Le sous-dossier DOIT être un dossier de uploads CONNU de l'application :
+    // une URL tierce dont le chemin contient "/uploads/" mais un AUTRE
+    // sous-dossier (ex. TVmaze https://static.tvmaze.com/uploads/images/…jpg)
+    // n'est PAS notre site et est conservée telle quelle pour téléchargement.
+    const m = raw.match(/^https?:\/\/[^\/]+(\/uploads\/(?:movies|vinyls|comics|artists|series|games|books|tabletop|avatars)\/.*)$/i);
+    if (m) return m[1];
+    return raw;
   }
   if (!raw || raw.startsWith('/uploads/')) return raw;
   if (raw.startsWith('/')) {
@@ -348,7 +364,7 @@ function conservableSeriesImage(storedValue, coverValue) {
 // « Collection » (menus déroulants du formulaire BD) : ce sont CES clés qui
 // sont stockées en base (comics.format / comics.collection, VARCHAR(50)) —
 // l'affichage est traduit côté frontend selon la langue de l'utilisateur.
-const COMIC_FORMAT_KEYS = ['broche', 'cartonne', 'relie'];
+const COMIC_FORMAT_KEYS = ['broche', 'cartonne', 'relie', 'numerique'];
 const COMIC_COLLECTION_KEYS = ['coffret', 'integrale'];
 
 /**
@@ -520,8 +536,16 @@ function cleanComic(body) {
  *   - null       (aucune couverture — création sans couverture, ou échec
  *                 du téléchargement d'une URL distante)
  *   - undefined  (aucune modification demandée : on garde celle d'avant)
+ * @param {object} [metaOut] objet optionnel rempli avec `{ width, height,
+ *   isLowRes }` (dimensions natives de la NOUVELLE couverture ; null si aucune
+ *   nouvelle couverture ou image illisible par sharp).
  */
-async function resolveComicCover(req, existingCover = null) {
+async function resolveComicCover(req, existingCover = null, metaOut) {
+  if (metaOut && typeof metaOut === 'object') {
+    metaOut.width = null;
+    metaOut.height = null;
+    metaOut.isLowRes = false;
+  }
   // Le formulaire « Ajouter / Modifier une BD » peut porter DEUX fichiers
   // (cover + seriesImage, cf. routes/comicRoutes.js upload.fields) : on
   // retient strictement le champ « cover ».
@@ -544,14 +568,23 @@ async function resolveComicCover(req, existingCover = null) {
     // (monter le chemin SANS le préfixe "/uploads" faisait pointer le client
     // vers <origine>/comics/… qui n'existe pas : image qui disparaît après
     // enregistrement).
-    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 82, max
+    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 85, max
     // 1000×1000 px) avant stockage — seul le format compressé reste sur le
     // volume. En cas d'échec de conversion, convertFileToWebP renvoie le
     // chemin d'origine (repli : l'image n'est jamais perdue). On MUTER
     // coverFile.path pour que TOUS les nettoyages en aval (rmSync(f.path) —
     // rejet série/tome, validation 400…) suppriment bien le bon fichier.
-    coverFile.path = await convertFileToWebP(coverFile.path);
+    // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+    // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+    coverFile.path = await convertFileToWebP(coverFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
     const rel = path.relative(env.uploadDir, coverFile.path).split(path.sep).join('/');
+    // Dimensions natives + basse résolution (mesurées sur le fichier converti).
+    const quality = await imageQualityInfoFromFile(coverFile.path);
+    if (metaOut && typeof metaOut === 'object') {
+      metaOut.width = quality ? quality.width : null;
+      metaOut.height = quality ? quality.height : null;
+      metaOut.isLowRes = Boolean(quality && quality.isLowRes);
+    }
     return rel ? `/uploads/${rel}` : `/uploads/comics/${path.basename(coverFile.path)}`;
   }
   const remoteUrl = normalizeStoredCoverPath(req.body.coverRemoteUrl);
@@ -559,10 +592,12 @@ async function resolveComicCover(req, existingCover = null) {
     return undefined; // pas de nouvelle couverture demandée
   }
   if (/^https?:\/\//i.test(remoteUrl)) {
-    // URL distante http/https : téléchargement + stockage local. Un échec
-    // renvoie null -> l'appelant CONSERVE la couverture d'avant (aucun
-    // rechargement silencieux, jamais la valeur de l'image de SÉRIE).
-    return downloadCoverImage(remoteUrl);
+    // URL distante http/https : téléchargement + stockage local (dimensions
+    // natives remises via metaOut). Un échec renvoie null -> l'appelant
+    // CONSERVE la couverture d'avant (aucun rechargement silencieux, jamais
+    // la valeur de l'image de SÉRIE).
+    const downloaded = await downloadCoverImage(remoteUrl, metaOut);
+    return downloaded || null;
   }
   // Chemin LOCAL (/uploads/… ou /img/…) — DISSOCIATION SÉRIE/TOME : aucun chemin
   // de série n'est jamais traité ici. Ce que le frontend renvoie comme
@@ -753,8 +788,11 @@ async function createComic(req, res, next) {
     if (error) return res.status(400).json({ error });
 
     // undefined (pas de champ couverture) devient null : colonne nullable,
-    // jamais un paramètre SQL indéfini.
-    const coverUrl = (await resolveComicCover(req, null)) ?? null;
+    // jamais un paramètre SQL indéfini. Dimensions natives + basse résolution
+    // remises via l'objet metaOut (exposées dans la réponse API — alerte non
+    // bloquante front).
+    const coverMeta = {};
+    const coverUrl = (await resolveComicCover(req, null, coverMeta)) ?? null;
 
     // --------------------------------------------------------------
     // IMAGE DE SÉRIE (image / logo) — portée par la colonne
@@ -924,7 +962,8 @@ async function createComic(req, res, next) {
         values.releaseDate,
         values.genre,
         values.isbn,
-        // « Format » / « Collection » : clés normalisées (null si menu vide).
+        // « Format » / « Collection » : clés normalisées (null si menu vide) —
+        // alignées sur l'ordre des colonnes de l'INSERT ($12, $13).
         values.format,
         values.collection,
         values.synopsis,
@@ -942,7 +981,11 @@ async function createComic(req, res, next) {
         seriesImage,
       ]
     );
-    return res.status(201).json({ comic: toComicDto(rows[0]) });
+    // Dimensions natives + basse résolution de la couverture stockée.
+    return res.status(201).json({
+      comic: toComicDto(rows[0]),
+      imageQuality: { width: coverMeta.width ?? null, height: coverMeta.height ?? null, isLowRes: Boolean(coverMeta.isLowRes) },
+    });
   } catch (err) {
     // Nettoie les fichiers téléversés si l'insertion échoue.
     uploadedFilesOf(req).forEach((f) => {
@@ -1003,13 +1046,15 @@ async function updateComic(req, res, next) {
     });
     if (error) return res.status(400).json({ error });
 
-    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 82, max
+    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 85, max
     // 1000×1000 px) APRÈS la validation du body — si la validation échoue
     // (400), l'original reste sur disque (même comportement qu'avant). On MUTER
     // manualSeriesFile.path pour que TOUS les consommateurs aval (chemin stocké
     // + removeUnusedSeriesFiles / rmSync(f.path)) voient le bon fichier.
     if (manualSeriesFile) {
-      manualSeriesFile.path = await convertFileToWebP(manualSeriesFile.path);
+      // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+      // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+      manualSeriesFile.path = await convertFileToWebP(manualSeriesFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
       manualSeriesUploadPath = localSeriesFilePath(manualSeriesFile);
     }
 
@@ -1034,6 +1079,10 @@ async function updateComic(req, res, next) {
     );
 
     let coverUrl = existing.cover_url;
+    // Dimensions natives + basse résolution de la NOUVELLE couverture (remises
+    // par resolveComicCover via l'objet metaOut ; null si aucune nouvelle
+    // couverture — l'ancienne est conservée).
+    const coverMeta = {};
     if (wantRemoveCover) {
       // SUPPRESSION EXPLICITE de la couverture : NULL forcé sur cover_url.
       // Un fichier « cover » fourni malgré le drapeau est retiré du volume,
@@ -1047,7 +1096,7 @@ async function updateComic(req, res, next) {
       if (existing.cover_url) removeLocalCover(existing.cover_url);
       coverUrl = null;
     } else {
-      const newCover = await resolveComicCover(req, existing.cover_url);
+      const newCover = await resolveComicCover(req, existing.cover_url, coverMeta);
       if (newCover !== undefined) {
         // Nouvelle couverture demandée (upload multipart ou URL distante).
         // newCover vaut le chemin stocké final ("/uploads/comics/…" ou null —
@@ -1392,7 +1441,15 @@ async function updateComic(req, res, next) {
       }
     }
 
-    return res.json({ comic: toComicDto(row) });
+    // Dimensions natives + basse résolution de la NOUVELLE couverture (null si
+    // aucune nouvelle couverture n'a été fournie — l'ancienne est conservée ;
+    // aussi null pour un repli URL distante dont les dimensions ne sont pas
+    // mesurées localement).
+    const imageQuality = coverUrl && String(coverUrl) !== String(existing.cover_url || '')
+      && coverMeta.width != null && coverMeta.height != null
+      ? { width: coverMeta.width, height: coverMeta.height, isLowRes: Boolean(coverMeta.isLowRes) }
+      : null;
+    return res.json({ comic: toComicDto(row), imageQuality });
   } catch (err) {
     uploadedFilesOf(req).forEach((f) => {
       if (f && f.path) { try { fs.rmSync(f.path, { force: true }); } catch {} }
@@ -1478,8 +1535,11 @@ async function importComicByIsbn(req, res, next) {
     //     (/uploads/comics/<fichier>) ; l'échec du téléchargement ne fait jamais
     //     échouer l'import : on bascule sur l'image générique.
     let coverUrl = null;
+    // Dimensions natives + basse résolution de la couverture téléchargée
+    // (remises via l'objet metaOut, exposées dans la réponse API).
+    const coverMeta = {};
     if (comicData.cover_image && !isLocalCoverPath(comicData.cover_image)) {
-      const downloaded = await downloadCoverImage(comicData.cover_image).catch(() => null);
+      const downloaded = await downloadCoverImage(comicData.cover_image, coverMeta).catch(() => null);
       coverUrl = downloaded || googleBooks.DEFAULT_BOOK_COVER_URL;
     } else if (comicData.cover_image) {
       // Chemin local fourni par le client (image de substitution) : tel quel.
@@ -1579,7 +1639,11 @@ async function importComicByIsbn(req, res, next) {
       ]
     );
 
-    return res.status(201).json({ comic: toComicDto(rows[0]) });
+    // Dimensions natives + basse résolution de la couverture téléchargée.
+    return res.status(201).json({
+      comic: toComicDto(rows[0]),
+      imageQuality: { width: coverMeta.width ?? null, height: coverMeta.height ?? null, isLowRes: Boolean(coverMeta.isLowRes) },
+    });
   } catch (err) {
     // Garde-fous : NETTOYAGE des fichiers éventuellement uploadés puis réponses
     // explicites (le serveur ne plante JAMAIS sur un ISBN introuvable — les

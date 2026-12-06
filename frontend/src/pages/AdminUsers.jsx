@@ -12,6 +12,20 @@ import { useAuth } from '../App.jsx'
 import { SUPPORTED_LANGUAGES } from '../i18n/i18n.js'
 import Avatar, { AvatarCropModal, revokePreviewUrl } from '../components/Avatar.jsx'
 import PasswordInput from '../components/PasswordInput.jsx'
+import ImpersonateModal from '../components/ImpersonateModal.jsx'
+import MaskIcon from '../components/MaskIcon.jsx'
+
+// BOUTON « Incarner » (colonne Actions) : un compte qui n'a PAS ENCORE changé
+// son mot de passe par défaut (drapeau mustChangePassword = TRUE — statut
+// « Inscrit » / « Inactif » tant que password_changed_at est NULL) ne peut
+// PAS être incarné : le backend refuse avec un 403 explicite (code
+// 'impersonate-forbidden-default-password') car l'impersonation contournerait
+// l'onboarding forcé. Le bouton est donc DÉSACTIVÉ (opacity-40 +
+// cursor-not-allowed) avec un tooltip explicatif au survol — même règle que
+// le backend, jamais de divergence entre UI et API.
+function impersonationBlocked(u) {
+  return Boolean(u.mustChangePassword)
+}
 
 // Valeurs stockées (colonnes `users.gender`) ; H / F sont des valeurs de
 // données affichées telles quelles — seul « Autre » passe par i18n.
@@ -25,6 +39,38 @@ const AVATAR_ACCEPTED = {
   'image/gif': 'GIF',
 }
 const AVATAR_MAX_MB = 10
+
+// Badge « Statut » (Spécial / Actif / Inscrit / Inactif) : teintes sémantiques
+// NETTES ET CONTRASTÉES sur les 4 thèmes — la classe de base .badge est
+// re-cassée par chaque thème (src/themes/*.css), les classes utilitaires
+// Tailwind ci-dessous (spécificité multi-classe) l'emportent donc partout :
+//   bleu ciel = Spécial (admin), vert = Actif, jaune = Inscrit, rouge = Inactif.
+const STATUS_TONES = {
+  special: 'bg-sky-500/20 text-sky-300 border border-sky-400/60',
+  active: 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/60',
+  registered: 'bg-yellow-500/20 text-yellow-300 border border-yellow-400/60',
+  inactive: 'bg-rose-500/20 text-rose-300 border border-rose-400/60',
+}
+// Clé de traduction du libellé du statut (adminUsers.statusSpecial / …).
+const STATUS_LABEL_KEYS = {
+  special: 'statusSpecial',
+  active: 'statusActive',
+  registered: 'statusRegistered',
+  inactive: 'statusInactive',
+}
+
+// Formatage localisé du pourcentage de stockage DB (colonne « Volume DB ») :
+// décimale selon la langue en vigueur — virgule en fr/nl/de/it/es, point en
+// en (ex. 0.8 -> « 0,8 % » en français, « 0.8% » en anglais).
+function formatStoragePercent(value, i18n) {
+  const n = Number(value) || 0
+  const locale = (i18n && i18n.language) || 'en'
+  const text = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  }).format(n)
+  return locale === 'en' ? `${text}%` : `${text} %`
+}
 
 function validateAvatarFile(file) {
   // Renvoie { key, params } — la traduction est faite par l'appelant (t()).
@@ -57,8 +103,8 @@ const EMPTY = {
 }
 
 export default function AdminUsers() {
-  const { user: me, refresh } = useAuth()
-  const { t } = useTranslation()
+  const { user: me, refresh, impersonate } = useAuth()
+  const { t, i18n } = useTranslation()
   const [users, setUsers] = useState([])
   const [loadError, setLoadError] = useState('')
   const [form, setForm] = useState(EMPTY)
@@ -73,6 +119,9 @@ export default function AdminUsers() {
   const [editAvatarRemoving, setEditAvatarRemoving] = useState(false)
   const [editAvatarError, setEditAvatarError] = useState(null) // { key, params }
   const [editCropOpen, setEditCropOpen] = useState(false)
+  // Cible de l'impersonation (bouton « Incarner » de la colonne Actions) :
+  // la modale s'ouvre pré-sélectionnée sur ce compte.
+  const [impersonateTarget, setImpersonateTarget] = useState(null)
   const editFileInput = useRef(null)
 
   // États les plus récents pour le nettoyage au DÉMONTAGE (ref actualisé à
@@ -370,6 +419,16 @@ export default function AdminUsers() {
     }
   }
 
+  // Impersonation depuis la colonne Actions : la modale s'ouvre pré-sélectionnée
+  // sur le compte visé. Le backend reste la source de vérité (403 explicite si
+  // le mot de passe par défaut n'a pas été changé — le bouton est déjà
+  // désactivé dans ce cas, mais une course UI/API ne peut jamais délivrer un
+  // jeton interdit).
+  const startImpersonate = (u) => {
+    if (impersonationBlocked(u)) return
+    setImpersonateTarget(u)
+  }
+
   // Corps de la modale de suppression : fragments traduits via deleteBody{count}
   // (tableau — login isolé dans [1] pour `<span>`), pluriel disques géré par i18n.
   const deleteAccountParts = deleteTarget
@@ -447,37 +506,37 @@ export default function AdminUsers() {
         <div className="card overflow-x-auto">
           {/* table-fixed + w-full : la largeur du tableau est EXACTEMENT celle
               du conteneur (jamais plus large que la carte) — les colonnes sont
-              réparties selon les largeurs du <colgroup>, donc le bouton « Modifier »
-              de la dernière colonne reste TOUJOURS entièrement visible à
-              l'intérieur du conteneur, jamais rejeté/coupé sur le bord droit.
-              min-w-[960px] : sur mobile, le défilement horizontal prend le relais
-              (colonnes lisibles). */}
-          <table className="admin-users-table w-full text-sm min-w-[960px] table-fixed">
+              réparties selon les largeurs du <colgroup>, donc la colonne
+              « Actions » reste TOUJOURS entièrement visible à l'intérieur du
+              conteneur, jamais rejetée/coupée sur le bord droit.
+              min-w-[760px] : sur mobile / petit écran, le défilement horizontal
+              propre (overflow-x-auto du conteneur) prend le relais — les 5
+              colonnes restent lisibles dans les 4 thèmes. */}
+          <table className="admin-users-table w-full text-sm min-w-[760px] table-fixed">
             {/* Largeurs de colonnes (table-layout: fixed) — la somme fait 100 %
                 de la largeur du tableau (= largeur du conteneur, w-full). La
-                colonne « Actions » (29 %) est assez large pour que « Modifier » +
-                « Supprimer » tiennent entièrement dans leur cellule. */}
+                colonne « Actions » (28 %) est assez large pour que « Modifier » +
+                « Supprimer » tiennent entièrement dans leur cellule ; la colonne
+                « Volume DB » (12 %) affiche le pourcentage de stockage utilisé. */}
             <colgroup>
-              <col style={{ width: '14%' }} />
+              <col style={{ width: '24%' }} />
+              <col style={{ width: '26%' }} />
               <col style={{ width: '12%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '29%' }} />
+              <col style={{ width: '10%' }} />
+              <col style={{ width: '28%' }} />
             </colgroup>
             <thead>
               <tr className="text-left text-xs uppercase tracking-wider text-slate-500 border-b border-night-600/60">
                 <th className="px-4 py-3">{t('adminUsers.colLogin')}</th>
-                <th className="px-4 py-3">{t('adminUsers.colRole')}</th>
-                <th className="px-4 py-3">{t('adminUsers.colCollection')}</th>
+                <th className="px-4 py-3">{t('adminUsers.colEmail')}</th>
                 <th className="px-4 py-3">{t('adminUsers.colStatus')}</th>
-                <th className="px-4 py-3">{t('adminUsers.colVinyls')}</th>
-                <th className="px-4 py-3">{t('adminUsers.colComics')}</th>
+                {/* Colonne « Volume DB » : % de données stockées en base par
+                    rapport à la taille allouée au compte (ex. « 0,8 % »). */}
+                <th className="px-4 py-3">{t('adminUsers.colDbStorage')}</th>
                 {/* Colonne d'actions : en-tête « Actions » + largeur minimale
-                    garantie (min-w-[210px]) — « Modifier » / « Supprimer »
-                    (bordure épaisse 3px + ombre du thème BD) entièrement
-                    visibles, jamais coupés sur le côté droit. */}
+                    garantie (min-w-[210px]) — « Incarner » / « Modifier » /
+                    « Supprimer » (bordure épaisse 3px + ombre du thème BD)
+                    entièrement visibles, jamais coupés sur le côté droit. */}
                 <th className="px-6 py-3 min-w-[210px] text-right">{t('adminUsers.colActions')}</th>
               </tr>
             </thead>
@@ -485,23 +544,26 @@ export default function AdminUsers() {
               {users.map((u) => (
                 <tr key={u.id} className={`border-b border-night-700/50 hover:bg-night-700/20${u.isActive ? '' : ' opacity-60'}`}>
                   <td className="px-4 py-3 font-mono text-slate-300">{u.login}</td>
+                  {/* E-mail partiellement masqué (jamais l'adresse complète) —
+                      « — » si l'e-mail est manquant. */}
+                  <td className="px-4 py-3 font-mono text-slate-300">
+                    {u.emailMasked || <span className="text-slate-600">—</span>}
+                  </td>
+                  {/* Badge « Statut » : teintes sémantiques NETTES (STATUS_TONES)
+                      cohérentes sur les 4 thèmes — bleu ciel = Spécial (admin),
+                      vert = Actif, jaune = Inscrit, rouge = Inactif. */}
                   <td className="px-4 py-3">
-                    <span className={`badge ${u.role === 'admin' ? 'bg-gold-500/15 text-gold-300 border border-gold-500/30' : 'bg-night-700 text-slate-400'}`}>
-                      {u.role === 'admin' ? 'admin' : 'user'}
+                    <span className={`badge ${STATUS_TONES[u.status] || STATUS_TONES.registered}`}>
+                      {t(`adminUsers.${STATUS_LABEL_KEYS[u.status] || 'statusRegistered'}`)}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <span className={`badge ${u.isPublic ? 'bg-emerald-500/15 text-emerald-300' : 'bg-night-700 text-slate-400'}`}>
-                      {t(u.isPublic ? 'adminUsers.collectionPublic' : 'adminUsers.collectionPrivate')}
-                    </span>
+                  {/* Colonne « Volume DB » : % de données stockées en base par
+                      rapport à la taille allouée au compte (calculé côté
+                      backend — pg_column_size / quota) ; format localisé
+                      (virgule décimale en fr/nl/de/it/es, point en en). */}
+                  <td className="px-4 py-3 font-mono text-slate-300">
+                    {formatStoragePercent(u.storagePercent, i18n)}
                   </td>
-                  <td className="px-4 py-3">
-                    <span className={`badge ${u.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
-                      {t(u.isActive ? 'adminUsers.statusActive' : 'adminUsers.statusDisabled')}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-slate-300">{u.vinylCount ?? '—'}</td>
-                  <td className="px-4 py-3 text-slate-300">{u.comicCount ?? '—'}</td>
                   {/* Colonne d'actions : padding latéral suffisant (px-6) +
                       gap resserré — les deux boutons tiennent entièrement dans
                       la colonne élargie (min-w-[210px] du <th>), jamais coupés
@@ -509,6 +571,22 @@ export default function AdminUsers() {
                   <td className="px-6 py-3 text-right whitespace-nowrap">
                     {u.id !== me.id ? (
                       <div className="flex items-center justify-end gap-1.5">
+                        {/* Bouton « Incarner » : DÉSACTIVÉ (opacity-40 +
+                            cursor-not-allowed) tant que le compte n'a pas changé
+                            son mot de passe par défaut (mustChangePassword = TRUE,
+                            statut « Inscrit ») — même règle que le backend (403
+                            'impersonate-forbidden-default-password') ; tooltip
+                            explicatif au survol. */}
+                        <button
+                          type="button"
+                          className={`btn-ghost !py-1 !px-2 inline-flex items-center gap-1${impersonationBlocked(u) ? ' opacity-40 cursor-not-allowed' : ''}`}
+                          title={impersonationBlocked(u) ? t('adminUsers.impersonateDisabled') : undefined}
+                          disabled={impersonationBlocked(u)}
+                          onClick={() => startImpersonate(u)}
+                        >
+                          <MaskIcon size={13} />
+                          {t('adminUsers.impersonate')}
+                        </button>
                         <button className="btn-ghost !py-1 !px-2" onClick={() => openEdit(u)}>{t('common.edit')}</button>
                         <button className="btn-danger !py-1 !px-2" onClick={() => setDeleteTarget(u)}>{t('common.delete')}</button>
                       </div>
@@ -697,6 +775,21 @@ export default function AdminUsers() {
           </div>
         </div>
       )}
+
+      {/* Modale d'impersonation (bouton « Incarner » de la colonne Actions) :
+          pré-sélectionnée sur le compte visé ; le backend reste la source de
+          vérité (403 explicite si le mot de passe par défaut n'a pas été
+          changé — le bouton est déjà désactivé dans ce cas). */}
+      <ImpersonateModal
+        open={impersonateTarget !== null}
+        initialUser={impersonateTarget}
+        onClose={() => setImpersonateTarget(null)}
+        onImpersonate={({ token, user: targetUser }) => {
+          impersonate({ token, user: targetUser })
+          setImpersonateTarget(null)
+        }}
+        currentUserId={me.id}
+      />
     </div>
   )
 }

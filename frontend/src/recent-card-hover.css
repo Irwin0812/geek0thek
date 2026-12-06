@@ -1,0 +1,97 @@
+/*
+ * Copyright (C) 2026 Irwin
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License.
+ */
+
+/* ============================================================
+   SURVOL GLOW des tuiles « Derniers ajouts » (Dashboard) — TOUTES les
+   cartes : VinylCard / ComicCard / GameCard / BookCard / TabletopCard /
+   MovieCard (mode dashboard, classe `recent-card` posée via CARD_HOVER_GLOW
+   de components/cards.js).
+
+   Contour lumineux + lueur assortie à la COULEUR D'ACCENTUATION DU THÈME
+   ACTIF (var(--accent-strong) : or/ambre sur Geek0thek, fuchsia/violet sur
+   Néon, orange sur Médiathèque, bleu sur BD / Comic Books…) + léger
+   soulèvement (-translate-y-0.5, porté par la classe utilitaire de
+   CARD_HOVER_GLOW). La police des tuiles n'est JAMAIS modifiée : seule la
+   couleur du contour/lueur et cette lumière interne suivent le thème actif.
+
+    LUMIÈRE INTERNE (référence : la tuile « s'illumine » par l'intérieur au
+    survol, ex. Blue Max vs B-17) : un voile radial doux partant du BAS de la
+    tuile et remontant vers le HAUT, coloré avec var(--accent-soft) — le ton
+    clair d'accent du thème ACTIF
+    (ambre/jaune sur Geek0thek, fuchsia/violet sur Néon, orange sur
+    Médiathèque, bleu sur BD / Comic Books…) — + un léger éclaircissement
+    global brightness(1.04). Le voile est un calage ::after pointer-events:none
+    en z-index 1 (au-dessus de l'image et du texte, sans les masquer :
+    opacités ≤ 30 %) : il fonctionne donc aussi bien sur les tuiles avec image
+    que sur celles avec fallback icône.
+
+   ⚠️ POURQUOI UNE RÈGLE CSS PARTAGÉE (et non des utilitaires Tailwind
+   hover:border-* / hover:shadow-*) : les fichiers src/themes/*.css sont
+   importés APRÈS index.css SANS @layer — leurs règles non-couchées
+   (ex. [data-theme='comic-books'] .card[data-card]:hover) l'emporteraient
+   sur tout utilitaire de la couche utilities et masqueraient le glow
+   (cas observé sur les cartes Disques). Ce fichier est importé en DERNIER
+   dans main.jsx (après tous les thèmes) : règle non-couchée + fin de bundle
+   = elle gagne à la source sur toute règle de thème ciblée sur .card[data-card]
+   (spécificité 0,1,1 + :hover ≥ 0,1,2 des thèmes), sans toucher aux fonds,
+   bordures au repos ni polices des tuiles.
+
+   ⚠️ !important sur border-color : la ghost card « + Ajouter » porte sa
+   bordure au repos en STYLE INLINE (style={{ borderColor: … }}) — un style
+   inline l'emporte sur toute règle de feuille sans !important ; le contour
+   accent au survol serait donc masqué sur les ghost cards. ============================================================ */
+
+.recent-card {
+  /* LUMIÈRE INTERNE au survol : voile radial doux partant du BAS de la tuile
+     et remontant vers le HAUT, coloré avec var(--accent-soft) (ton clair
+     d'accent du thème ACTIF — ambre/jaune
+     sur Geek0thek, fuchsia/violet sur Néon, orange sur Médiathèque, bleu sur
+     BD / Comic Books…). Calage ::after pointer-events:none en z-index 1 :
+     au-dessus de l'image et du texte (aucun calage interne ne porte de
+     z-index), sans les masquer (opacités ≤ 30 %) — fonctionne donc aussi bien
+     sur les tuiles avec image que sur celles avec fallback icône.
+     Opacité 0 au repos ; transition 200 ms = la même durée que le soulèvement
+     et le contour (duration-200 des cartes). */
+  position: relative;
+}
+
+.recent-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  /* Lueur orientée depuis le BAS de la tuile vers le HAUT : halo radial
+     ancré en bas (50% 112 %) + liseré linéaire montant (to top). */
+  background:
+    radial-gradient(120% 85% at 50% 112%,
+      color-mix(in srgb, var(--accent-soft) 30%, transparent),
+      color-mix(in srgb, var(--accent-soft) 10%, transparent) 46%,
+      transparent 72%),
+    linear-gradient(0deg,
+      color-mix(in srgb, var(--accent-soft) 10%, transparent),
+      transparent 38%);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.recent-card:hover {
+  border-color: color-mix(in srgb, var(--accent-strong) 70%, transparent) !important;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent-strong) 55%, transparent),
+    0 12px 24px -8px rgba(0, 0, 0, 0.55);
+  /* Léger éclaircissement global de la tuile (image + texte + fond) :
+     la vignette « s'illumine » par l'intérieur, sans jamais cacher les
+     images ni les textes. */
+  filter: brightness(1.04);
+}
+
+.recent-card:hover::after {
+  opacity: 1;
+}

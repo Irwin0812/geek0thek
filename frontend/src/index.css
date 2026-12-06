@@ -116,6 +116,12 @@
     @apply bg-night-800/80 border border-night-600/60 rounded-2xl backdrop-blur-sm;
   }
 
+  /* SURVOL GLOW des tuiles « Derniers ajouts » (Dashboard) : la règle
+     `.recent-card:hover` vit dans src/recent-card-hover.css, importée APRÈS
+     tous les fichiers de thème (cf. main.jsx) — elle doit être non-couchée ET
+     en fin de bundle pour l'emporter sur les règles [data-theme='…'] .card
+     des thèmes (importées sans @layer). Voir ce fichier pour le détail. */
+
   .badge {
     @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
   }
@@ -168,6 +174,42 @@
        lettres sans correspondance sont désactivées et restent en retrait. */
     [data-theme]:not([data-theme='dark']):not([data-theme='vinyl']):not([data-theme='neon']):not([data-theme='comic']) .cb-alphabet button[data-has-matches='true']:not([aria-pressed='true']):enabled {
       color: var(--alphabet-active, var(--accent));
+    }
+
+    /* ------------------------------------------------------------------
+       BOUTON « BIBLIOTHÈQUE » (fin de la barre alphabétique, ex-« Tous ») :
+       le libellé reprend la COULEUR DU FOND des boutons « Ajouter… » du thème
+       actif (.btn-primary). Tous les thèmes scellent .btn-primary en
+       var(--accent-strong) — y compris Comic Books, dont --accent-strong vaut
+       #ffd21f = --cb-yellow (cf. themes/comic-books.css) — une seule règle
+       suffit donc pour les 6 thèmes. :disabled = état au repos (aucun filtre
+       actif) ; l'état actif garde le tampon habituel (fond accent + texte
+       contrasté). !important : les fichiers src/themes/*.css sont importés
+       APRÈS index.css SANS @layer, leurs règles non-couchées (ex.
+       [data-theme='comic-books'] .cb-alphabet button { color: #191105 })
+       l'emporteraient sinon sur cette règle du layer components. */
+    .cb-alphabet-library:disabled {
+      color: var(--accent-strong) !important;
+    }
+
+    /* ------------------------------------------------------------------
+       DROPDOWN « --- AFFICHAGE --- » (bouton de tête de la barre alphabétique,
+       LEADING_SELECT_ACCENT_CLS) — LISIBILITÉ DU MENU DÉROULANT : fond sombre
+       OPAQUE #161b26 + texte clair #f8fafc appliqués au sélecteur ET à toutes
+       ses options (<option> / items ouverts), pour TOUS les thèmes (Geek0thek,
+       Médiathèque, Disquaire, Néon, Bandes Dessinées, Comic Books) : « ---
+       AFFICHAGE --- », « TOUS », « FILMS », « FILMOLOGIES », « SÉRIES »… sont
+       parfaitement lisibles. Les thèmes qui scellent déjà leur propre règle
+       non-couchée (Médiathèque / Comic Books — #1e2433) l'emportent sur cette
+       règle du layer components : aucun changement pour eux. */
+    .cb-alphabet select {
+      background-color: #161b26;
+      color: #f8fafc;
+    }
+
+    .cb-alphabet select option {
+      background-color: #161b26;
+      color: #f8fafc;
     }
 
    /* ------------------------------------------------------------------

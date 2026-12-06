@@ -37,7 +37,7 @@ import { api } from '../services/api.js'
  *    halo amber-400, texte slate-950) ; le thème « Comic Books » le repasse
  *    en BLEU FLASHY via l'ID `#update-button` (cf. themes/comic-books.css).
  *  - INFOBULLE AU SURVOL : petite bulle explicative (tooltip) indiquant la
- *    commande de mise à jour standard — « git pull && docker compose pull &&
+ *    commande de mise à jour standard — « docker compose pull &&
  *    docker compose up -d --remove-orphans ».
  */
 
@@ -95,7 +95,7 @@ export default function UpdateButton() {
         <span className="mb-1 block font-semibold text-gold-300">{t('update.tooltipTitle')}</span>
         {t('update.tooltipSteps')}
         <code className="mt-1.5 block rounded bg-night-950/80 px-2 py-1 font-mono text-[11px] leading-snug text-gold-200">
-          git pull &amp;&amp; docker compose pull &amp;&amp; docker compose up -d --remove-orphans
+          docker compose pull &amp;&amp; docker compose up -d --remove-orphans
         </code>
       </div>
 

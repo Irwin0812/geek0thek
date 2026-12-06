@@ -8,14 +8,15 @@
 import { useCallback, useEffect, useState, memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import ItemList from './ItemList.jsx'
-import { resolveGroupImage } from './collection.js'
+import CoverImage from './CoverImage.jsx'
+import { resolveGroupImage, bookGroupCountLabel } from './collection.js'
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 
 /**
  * Vue « Liste » hiérarchique en accordéons — regroupe les éléments par
  * Artiste / Groupe (disques) ou par Série (BD), au lieu d'une liste à plat.
  *
- * `type`   : 'vinyl' | 'comic'
+ * `type`   : 'vinyl' | 'comic' | 'movie' | 'book' | 'tabletop' | 'game'
  * `groups` : groupes déjà calculés et triés (groupVinylsByArtist /
  *            groupComicsBySeries) — { key, name, items, coverUrl,
  *            artistImage, seriesImage }
@@ -91,10 +92,34 @@ const GroupRow = memo(function GroupRow({ type, group, open, onToggle, actions, 
 
   const { t } = useTranslation()
   const isVinyl = type === 'vinyl'
-  // « Hors série » / « Divers » : affichage traduit via `isUnlabeled` (le nom
-  // interne reste inchangé pour la logique de regroupement).
-  const displayName = group.isUnlabeled ? t(isVinyl ? 'collection.groupNoArtist' : 'collection.groupNoSeries') : group.name
+  // DOSSIER PARENT films / séries (type 'movie') : image dédiée = parentImage,
+  // repli propre img/no_group.jpg (même emblème que les artistes — type 'artist').
+  const isMovie = type === 'movie'
+  // DOSSIER PARENT livres / magazines (type 'book') : image dédiée = parentImage
+  // (upload manuel ou auto-import Internet Archive / Open Library pour les
+  // magazines), repli propre img/no_title.jpg (type 'series').
+  const isBook = type === 'book'
+  // DOSSIER PARENT JDR / plateau (type 'tabletop') : image dédiée = parentImage
+  // (upload manuel « parentImage » uniquement), repli propre img/no_jdr.jpg
+  // (type 'tabletop').
+  const isTabletop = type === 'tabletop'
+  // DOSSIER PARENT jeux vidéo (type 'game') : image dédiée = parentImage
+  // (upload manuel « parentImage » uniquement), repli propre img/no_jv.jpg
+  // (type 'game').
+  const isGame = type === 'game'
+  // « Hors série » / « Divers » / « Hors dossier » : affichage traduit via
+  // `isUnlabeled` (le nom interne reste inchangé pour la logique de regroupement).
+  const displayName = group.isUnlabeled
+    ? t(isMovie || isBook || isTabletop || isGame ? 'collection.groupNoParent' : isVinyl ? 'collection.groupNoArtist' : 'collection.groupNoSeries')
+    : group.name
   const count = group.items.length
+  // DOSSIER PARENT livres / magazines : compteur DIFFÉRENCIÉ selon le type de
+  // contenu du dossier (magazines / livres / mixte) — pré-calculé par
+  // bookGroupCountLabel ; repli sur le libellé générique « X livre / magazine »
+  // si les décomptes ne sont pas portés (appelants legacy).
+  const bookLabel = isBook && group.bookCount != null && group.magazineCount != null
+    ? bookGroupCountLabel(group.bookCount, group.magazineCount)
+    : null
 
   /* Image de SÉRIE (BD) ou d'ARTISTE (disques). RÈGLE STRICTE : l'image de la
      ligne est EXCLUSIVEMENT son image DÉDIÉE — `seriesImage` (BD) ou
@@ -108,9 +133,16 @@ const GroupRow = memo(function GroupRow({ type, group, open, onToggle, actions, 
      grille GroupCard (même helper partagé resolveGroupImage). Le monogramme
      d'initiale reste en garde ultime (jamais de bloc d'image cassé) mais plus
      jamais au lieu de l'emblème local. */
+  // FILMS / SÉRIES : l'image du DOSSIER PARENT (group.parentImage — upload manuel
+  // ou auto-import TMDb pour les séries), repli propre img/no_group.jpg (type 'artist').
+  // LIVRES / MAGAZINES : l'image du DOSSIER PARENT (group.parentImage — upload
+  // manuel ou auto-import Internet Archive / Open Library pour les magazines),
+  // repli propre img/no_title.jpg (type 'series').
+  // JEUX VIDÉO : l'image du DOSSIER PARENT (group.parentImage — upload manuel
+  // « parentImage » uniquement), repli propre img/no_jv.jpg (type 'game').
   const imageSrc = resolveGroupImage(
-    type === 'vinyl' ? 'artist' : 'series',
-    type === 'vinyl' ? group.artistImage : group.seriesImage
+    isMovie || isVinyl ? 'artist' : isTabletop ? 'tabletop' : isGame ? 'game' : 'series',
+    isMovie || isBook || isTabletop || isGame ? group.parentImage : isVinyl ? group.artistImage : group.seriesImage
   )
   // Monogramme d'initiale — garde ultime si l'image de secours locale manque
   // (onError -> <img> masqué).
@@ -138,16 +170,13 @@ const GroupRow = memo(function GroupRow({ type, group, open, onToggle, actions, 
               type === 'vinyl' ? 'h-11 w-11' : 'h-14 w-[38px]'
             }`}
           >
+            {/* Monogramme d'initiale UNIQUEMENT si aucune image dédiée n'existe
+                en base : une image présente (URL valide) ne retombe jamais sur
+                l'initiale — si son chargement échoue, CoverImage se retire
+                proprement (état React, jamais un style inline qui survivrait à
+                un re-rendu). */}
             {imageSrc ? (
-              <img
-                src={toDisplayImageUrl(imageSrc)}
-                alt=""
-                loading="lazy"
-                className="h-full w-full object-cover"
-                onError={(e) => {
-                  e.currentTarget.style.visibility = 'hidden'
-                }}
-              />
+              <CoverImage src={toDisplayImageUrl(imageSrc)} alt="" className="h-full w-full object-cover" />
             ) : (
               <div className="grid h-full w-full place-items-center text-sm font-bold text-gold-400">{initial}</div>
             )}
@@ -165,15 +194,43 @@ const GroupRow = memo(function GroupRow({ type, group, open, onToggle, actions, 
               albumsCount existante (par langue). */}
           <span
             className="shrink-0 rounded border border-night-500/60 bg-night-700/80 px-1.5 py-0.5 text-[11px] font-medium text-slate-300"
-            title={isVinyl
-              ? t('collection.albumsCount', { count })
-              : !group.totalAlbums
-                ? t('collection.tomesCount', { count })
-                : `${t('collection.albumsCount', { count })} ${t('collection.seriesTotalOf')} ${t('collection.albumsCount', { count: group.totalAlbums })}`}
+            title={isMovie
+              ? (group.hasSeries
+                ? t('collection.episodesCount', { count: group.episodeCount ?? count })
+                : t('collection.filmsCount', { count }))
+              : isBook
+                ? (bookLabel
+                  ? t(bookLabel.key, { count: bookLabel.count })
+                  : t('collection.booksCount', { count }))
+                : isTabletop
+                  ? (group.countLabelKey
+                    ? t(group.countLabelKey, { count: group.countLabelCount ?? count })
+                    : t('collection.tabletopCount', { count }))
+                  : isGame
+                    ? t('collection.gamesCount', { count })
+                    : isVinyl
+                      ? t('collection.albumsCount', { count })
+                      : !group.totalAlbums
+                        ? t('collection.tomesCount', { count })
+                        : `${t('collection.albumsCount', { count })} ${t('collection.seriesTotalOf')} ${t('collection.albumsCount', { count: group.totalAlbums })}`}
           >
-            {isVinyl || !group.totalAlbums
-              ? t(isVinyl ? 'collection.albumsCount' : 'collection.tomesCount', { count })
-              : `${t('collection.albumsCount', { count })} ${t('collection.seriesTotalOf')} ${t('collection.albumsCount', { count: group.totalAlbums })}`}
+            {isMovie
+              ? (group.hasSeries
+                ? t('collection.episodesCount', { count: group.episodeCount ?? count })
+                : t('collection.filmsCount', { count }))
+              : isBook
+                ? (bookLabel
+                  ? t(bookLabel.key, { count: bookLabel.count })
+                  : t('collection.booksCount', { count }))
+                : isTabletop
+                  ? (group.countLabelKey
+                    ? t(group.countLabelKey, { count: group.countLabelCount ?? count })
+                    : t('collection.tabletopCount', { count }))
+                  : isGame
+                    ? t('collection.gamesCount', { count })
+                    : isVinyl || !group.totalAlbums
+                      ? t(isVinyl ? 'collection.albumsCount' : 'collection.tomesCount', { count })
+                      : `${t('collection.albumsCount', { count })} ${t('collection.seriesTotalOf')} ${t('collection.albumsCount', { count: group.totalAlbums })}`}
           </span>
 
           {/* Chevron — même motif (▾ en transition) que les menus de la Navbar */}

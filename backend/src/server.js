@@ -24,9 +24,14 @@ const vinylRoutes = require('./routes/vinylRoutes');
 const musicBrainzRoutes = require('./routes/musicBrainzRoutes');
 const discogsRoutes = require('./routes/discogsRoutes');
 const comicRoutes = require('./routes/comicRoutes');
+const gameRoutes = require('./routes/gameRoutes');
+const bookMagazineRoutes = require('./routes/bookMagazineRoutes');
+const tabletopRoutes = require('./routes/tabletopRoutes');
+const movieSeriesRoutes = require('./routes/movieSeriesRoutes');
 const isbnRoutes = require('./routes/isbnRoutes');
 const dashboardRoutes = require('./routes/dashboardRoutes');
-const exportImportRoutes = require('./routes/exportImportRoutes');
+const exportRoutes = require('./routes/exportRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
 
@@ -65,11 +70,7 @@ app.use(
   })
 );
 
-// Limite 20 Mo : les imports JSON de collection (sauvegardes complètes
-// disques + BD + entités, cf. routes/exportImportRoutes.js) dépassent vite
-// 1 Mo sur une bibliothèque volumineuse — le reste de l'API n'envoie que de
-// petits corps (formulaires), la limite globale reste donc protectrice.
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 if (env.nodeEnv !== 'production') {
@@ -273,8 +274,15 @@ app.get('/api/health', async (req, res) => {
           missingColumns.push(`${table}.${column}`);
         }
       }
-      // Entités artiste / série (tables créées par la migration 007 / 008 / 009).
-      for (const table of ['artists', 'series']) {
+      // Entités artiste / série (tables créées par la migration 007 / 008 / 009)
+      // + bibliothèque jeux vidéo (table créée par la migration « video_games.table »)
+      // + bibliothèque livres & magazines (table créée par la migration
+      // « books_magazines.table »)
+      // + bibliothèque jeux de rôle / plateaux (table créée par la migration
+      // « tabletop_games.table »)
+      // + bibliothèque films & séries (table créée par la migration
+      // « movies_series.table »).
+      for (const table of ['artists', 'series', 'video_games', 'books_magazines', 'tabletop_games', 'movies_series']) {
         const { rows } = await pool.query(
           `SELECT 1 FROM information_schema.tables WHERE table_name = $1`,
           [table]
@@ -317,7 +325,7 @@ app.get('/api/version', async (req, res) => {
     // Nom de la dernière release GitHub (footer, ex. « Geek0thek v1.2 ») :
     // fallback statique si l'API GitHub est injoignable / quota atteint — le
     // footer n'affiche JAMAIS un libellé vide.
-    const releaseName = status.releaseName || 'Geek0thek v1.2';
+    const releaseName = status.releaseName || 'Geek0thek v1.4';
     // Diagnostic : journaliser TOUJOURS la valeur exacte renvoyée — si le
     // bouton « Mise à jour disponible » ne s'affiche pas, les logs du
     // conteneur backend (docker logs geek0thek-backend) révèlent immédiatement
@@ -348,14 +356,34 @@ app.use('/api/vinyls', vinylRoutes);
 app.use('/api/musicbrainz', musicBrainzRoutes);
 app.use('/api/discogs', discogsRoutes);
 app.use('/api/comics', comicRoutes);
+// BIBLIOTHÈQUE JEUX VIDÉO (table video_games) : CRUD + suggestions, même
+// pattern que /api/vinyls et /api/comics (cf. routes/gameRoutes.js).
+app.use('/api/games', gameRoutes);
+// BIBLIOTHÈQUE LIVRES & MAGAZINES (table books_magazines) : CRUD +
+// suggestions, même pattern que /api/vinyls, /api/comics et /api/games
+// (cf. routes/bookMagazineRoutes.js).
+app.use('/api/books-magazines', bookMagazineRoutes);
+// BIBLIOTHÈQUE JEUX DE RÔLE / PLATEAUX (table tabletop_games) : CRUD +
+// suggestions, même pattern que /api/vinyls, /api/comics, /api/games et
+// /api/books-magazines (cf. routes/tabletopRoutes.js).
+app.use('/api/tabletop', tabletopRoutes);
+// BIBLIOTHÈQUE FILMS & SÉRIES (table movies_series) : CRUD + suggestions,
+// même pattern que /api/vinyls, /api/comics, /api/games, /api/books-magazines
+// et /api/tabletop (cf. routes/movieSeriesRoutes.js).
+app.use('/api/movies', movieSeriesRoutes);
 app.use('/api/isbn', isbnRoutes);
 // Agrégat du tableau de bord : « Dernier ajout » GLOBAL (tous médias
 // confondus) + compteurs par bibliothèque (route bornée à la collection de
 // l'utilisateur connecté — cf. routes/dashboardRoutes.js).
 app.use('/api/dashboard', dashboardRoutes);
-// Export / import de la collection (JSON complet + CSV par bibliothèque) —
-// menu « Exporter / Importer » du profil (cf. routes/exportImportRoutes.js).
-app.use('/api/export-import', exportImportRoutes);
+// EXPORT / IMPORT de bibliothèques (menu déroulant du profil) : sauvegarde
+// JSON complète & relationnelle + archive CSV (tableurs), import des deux
+// formats — borné à la collection de l'utilisateur connecté.
+app.use('/api', exportRoutes);
+// IMPERSONATION D'UTILISATEUR (admin uniquement) : POST /impersonate/:userId
+// (délivre un JWT pour la cible avec claim `impersonatedBy`) + POST
+// /stop-impersonate (re-vérifie l'admin d'origine et renvoie un JWT normal).
+app.use('/api/admin', adminRoutes);
 
 // 404 — API inconnue
 app.use((req, res) => {

@@ -1,7 +1,7 @@
 {
   "name": "geek0thek-frontend",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "UI React + Tailwind (thème sombre) de la médiathèque Geek0thek",
   "type": "module",
   "scripts": {

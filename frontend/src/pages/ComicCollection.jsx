@@ -110,6 +110,15 @@ function ComicCollectionView() {
     [groups, letter]
   )
 
+  // « Vignettes » (OPTIONS D'AFFICHAGE → TYPE D'IMAGE) : sélectionnable UNIQUEMENT
+  // si la bibliothèque contient au moins un dossier parent / regroupement NON
+  // VIDE (série avec ≥ 1 tome) — sinon l'option est grisée/désactivée et repliée
+  // proprement sur « Principal » (cf. ViewToolbar).
+  const hasParentGroups = useMemo(
+    () => groups.some((g) => Array.isArray(g.items) && g.items.length > 0),
+    [groups]
+  )
+
   const remove = async (comic) => {
     try {
       await api.comics.remove(comic.id)
@@ -180,8 +189,10 @@ function ComicCollectionView() {
       view: cardView,
       showTitle: settings.showTitle,
       showYear: settings.showYear,
+      showBadges: settings.showBadges,
+      imageType: settings.imageType,
     }),
-    [cardView, settings.showTitle, settings.showYear]
+    [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
   )
   const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
   // Nom AFFICHÉ du groupe (série) au niveau 2 : « Hors série » si non étiqueté, sinon le nom.
@@ -237,7 +248,11 @@ function ComicCollectionView() {
               le thème Comic Books — cf. CollectionCounter / index.css). */}
           <CollectionCounter type="comics" groups={filteredGroups.length} items={comics.length} />
           <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-          <ViewToolbar />
+          {/* dataReady : tant que la première charge n'est pas terminée, le repli
+              « Vignettes → Principal » est suspendu (cf. ViewToolbar) — la
+              préférence sauvegardée n'est jamais écrasée par la liste vide
+              transitoire du chargement initial. */}
+          <ViewToolbar hasParentGroups={hasParentGroups} dataReady={hasLoaded} />
           <button type="button" className="btn-primary !h-12" onClick={() => navigate('/comics/nouveau', { state: { from: { path: '/comics', view: viewRef.current } } })}>{t('dashboard.addComic')}</button>
         </div>
       </header>
@@ -388,6 +403,9 @@ function ComicCollectionView() {
                 name={g.name}
                 count={g.items.length}
                 coverUrl={g.coverUrl}
+                // Éléments du dossier (tomes) : alimente le collage « Vignettes »
+                // (max 4 couvertures tirées au hasard, grille 2×2).
+                children={g.items}
                 // Image / logo DÉDIÉ à la SÉRIE (comics.series_image — Open Library /
                 // Google Books ou upload manuel « seriesImage ») : utilisé UNIQUEMENT
                 // sur cette tuile de série ; les tomes individuels restent sur leur
@@ -398,6 +416,7 @@ function ComicCollectionView() {
                 // « X albums sur Y albums » ; null -> repli « X albums ».
                 totalAlbums={g.totalAlbums}
                 view={cardView}
+                imageType={settings.imageType}
                 showTitle={settings.showTitle}
                 isUnlabeled={g.isUnlabeled}
                 onClick={() => setOpenGroup(g.key)}

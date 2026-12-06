@@ -11,25 +11,31 @@ import { toDisplayImageUrl } from '../services/imageUrl.js'
  * Configuration partagée des cartes (vue grille) : dimensions, ratio
  * d'image et typographie selon la taille demandée.
  *
- *  - `md` : pages de collections (carré commun aux jaquettes de disques et
- *    aux vignettes BD ; le ratio 2:3 d'une BD y est préservé par
- *    `object-contain`, cf. coverFit)
+ *  - `md` : pages de collections — cadre carré commun aux jaquettes de disques
+ *    et aux vignettes BD ; les couvertures BD / livres / films / JDR-plateau
+ *    remplissent PLEIN CADRE en object-cover (bord à bord, sans bandes noires
+ *    latérales) comme les tuiles Jeux vidéo / Disques ; la jaquette disque
+ *    reste intégrale en object-contain (cf. coverFit).
  *  - `sm` : dashboard (« Derniers ajouts ») — cadre d'image plafonné à ~14rem
  *    de HAUTEUR sur grille Full HD (1920×1080, max-w-7xl : largeur de colonne
  *    ≈ 315px → hauteur imposée 14rem ≈ 224px) : la vignette respecte donc
  *    STRICTEMENT la taille de sa TUILE — jamais plus grande (plus large ni plus
  *    haut que le slot de grille), et sur mobile la largeur reste le maître tout
- *    en plafonnant la hauteur. L'image intérieure est affichée INTÉGRALE en
- *    object-contain (jaquette disques ET couverture 2:3) sur fond sombre, au
- *    centre du cadre avec des marges intérieures propres — jamais rognée ni
- *    étirée sur toute la largeur de la tuile, sans déborder.
+ *    en plafonnant la hauteur. L'image intérieure remplit le cadre en
+ *    object-cover (rognage propre au centre, sans marges sombres latérales).
  */
 export const GRID_SIZES = {
   md: {
     vinylAspect: 'aspect-square',
-    // Même cadre que les disques : carré. La couverture 2:3 reste intégrale
-    // (object-contain) avec des marges sombres de part et d'autre.
-    comicAspect: 'aspect-square',
+    // Cadre PORTRAIT 3:4 des tuiles d'albums/tomes « Mes BD » : les couvertures
+    // de BD sont en 2:3 (≈0,67) — un cadre CARRÉ (1:1) rognait ~25 % de la
+    // hauteur (object-top : le bas de la couverture coupé, rendu écrasé). En
+    // 3:4 (0,75), l'object-cover ne rogne plus que ~11 % au total : le titre de
+    // l'album et les personnages en haut/centre restent visibles, bord à bord,
+    // sans bandes noires latérales. Le ratio se rapproche aussi de la carte à
+    // jouer (5:7) du mode jukebox. Les livres/magazines gardent leur cadre
+    // carré (coverAspect('book') → vinylAspect).
+    comicAspect: 'aspect-[3/4]',
     body: 'p-4 gap-1.5',
     title: 'text-base line-clamp-2',
     subtitle: 'text-sm line-clamp-2',
@@ -37,22 +43,18 @@ export const GRID_SIZES = {
     chip: 'px-2 py-0.5',
   },
   sm: {
-    // Derniers ajouts : la vignette ne dépasse JAMAIS sa tuile. Règles en jeu :
+    // Derniers ajouts (dashboard) : ratio du cadre d'image PAR TYPE DE MÉDIA —
+    //  - Disques            : carré (jaquettes 1:1) ;
+    //  - BD & Livres/Mag.   : portrait 2:3 (couvertures intégrales) ;
+    //  - Jeux vidéo / JDR-Plateau / Films-Séries : paysage 4:3 (key art,
+    //    boîtes de jeux, affiches) — `object-cover` rogne proprement le
+    //    surplus au lieu de laisser des marges sombres latérales.
     //  - `overflow-hidden` sur le FRAME (et la carte) : tout débordement est
     //    rogné, strict ;
-    //  - `max-h-56` (14rem ≈ 224px) plafonne la HAUTEUR du cadre en grille
-    //    desktop (Full HD / max-w-7xl : colonne ≈ 315px de large) — avant, le
-    //    ratio complet (≈ 1.25 × la largeur ≈ 345px+ de haut) surdéterminait
-    //    la boîte et faisait déborder les rangées ;
-    //  - `min-h-44` (11rem ≈ 176px) garantit un cadre toujours lisible sur les
-    //    écrans intermédiaires sans écraser le contenu de pied de carte ;
-    //  - mobile : la LARGUEUR de la colonne reste le maître, la hauteur suit le
-    //    ratio 4:5 tant qu'elle n'atteint pas le plafond max-h-56.
-    //   L'image intérieure est affichée INTÉGRALE en object-contain (jaquettes
-    //   disques ET couvertures BD 2:3) sur fond sombre harmonisé, au centre
-    //   du cadre avec des marges intérieures propres — cf. coverFit.
-    vinylAspect: 'aspect-[4/5] min-h-44 max-h-56',
-    comicAspect: 'aspect-[4/5] min-h-44 max-h-56',
+    //  - `min-h-40` (10rem ≈ 160px) garantit un cadre toujours lisible sur les
+    //    écrans intermédiaires sans écraser le contenu de pied de carte.
+    vinylAspect: 'aspect-square min-h-40',
+    comicAspect: 'aspect-[2/3] min-h-40',
     body: 'p-3 gap-1',
     title: 'text-sm line-clamp-1',
     subtitle: 'text-[11px] line-clamp-1',
@@ -61,22 +63,66 @@ export const GRID_SIZES = {
   },
 }
 
+/**
+ * SURVOL GLOW des tuiles (Dashboard « Derniers ajouts » + grilles de
+ * collections) : liseré accent du thème ACTIF (var(--accent-strong)) + légère
+ * translation vers le haut + ombre portée douce — même comportement sur les 6
+ * catégories (Disques, BD, Jeux vidéo, Livres/Magazines, JDR/Plateau,
+ * Films/Séries). La couleur suit l'accent du thème (Geek0thek = or/ambre,
+ * autres thèmes = leur propre accent) — jamais de police modifiée.
+ *
+ * ⚠️ Le CONTOUR + la LUEUR sont portés par la règle CSS partagée
+ * `.recent-card:hover` (src/recent-card-hover.css, importée APRÈS tous les
+ * thèmes dans main.jsx) et NON par des utilitaires Tailwind : les fichiers
+ * src/themes/*.css sont importés SANS @layer — leurs règles non-couchées
+ * (ex. [data-theme='comic-books'] .card[data-card]:hover) l'emporteraient sur
+ * tout utilitaire hover:border-* / hover:shadow-* de la couche utilities et
+ * masqueraient le glow (cas observé sur les cartes Disques). La classe
+ * `recent-card` est posée par chaque carte du Dashboard « Derniers ajouts » ;
+ * cette constante ne garde que le soulèvement (transform, jamais écrasé par
+ * les thèmes).
+ */
+export const CARD_HOVER_GLOW = 'recent-card hover:-translate-y-0.5'
+
 /** Ratio du cadre d'image d'une carte selon le type et la taille. */
 export function coverAspect(type, size = 'md') {
   const s = GRID_SIZES[size] || GRID_SIZES.md
-  return type === 'comic' ? s.comicAspect : s.vinylAspect
+  if (size === 'sm') {
+    // Ratios par type de média (dashboard « Derniers ajouts ») :
+    // portrait 2:3 pour BD / livres-magazines, paysage 4:3 pour jeux vidéo /
+    // JDR-plateau / films-séries, carré pour les disques.
+    if (type === 'comic' || type === 'book') return s.comicAspect
+    if (type === 'game' || type === 'tabletop' || type === 'movie') return 'aspect-[4/3] min-h-40'
+    return s.vinylAspect
+  }
+  // md (collections) : les tuiles FILMS / SÉRIES partagent désormais le cadre
+  // PORTRAIT 3:4 des albums BD (`comicAspect`) — même cadrage object-cover
+  // object-top que « Mes BD » pour éviter le rognage des visages/titres en haut
+  // de l'affiche. Les autres bibliothèques (disques, livres, jeux, JDR) gardent
+  // leur cadre carré (`vinylAspect`).
+  return (type === 'comic' || type === 'movie') ? s.comicAspect : s.vinylAspect
 }
 
 /**
- * Mode de remplissage de la couverture : `object-contain` pour les DEUX
- * domaines — la jaquette disque et la couverture BD (2:3) conservent leurs
- * proportions d'origine, intégrales, sans être rognées ni étirées sur toute
- * la largeur de la tuile ; le solde du cadre (marges intérieures latérales)
- * est assuré par le fond sombre harmonisé du conteneur (night), exactement
- * comme pour les couvertures de Bandes Dessinées.
+ * Mode de remplissage de la couverture (encore utilisé par VinylCard) :
+ *  - `md` (collections) : `object-contain` — la jaquette disque conserve ses
+ *    proportions d'origine, intégrale, sans être rognée ni étirée ; le solde
+ *    du cadre est assuré par le fond sombre harmonisé du conteneur (night).
+ *  - `sm` (dashboard « Derniers ajouts ») : `object-cover object-top` —
+ *    l'image remplit le cadre au ratio du type de média (carré / 2:3 / 4:3) et
+ *    le surplus est rogné proprement par le BAS, sans marges sombres
+ *    latérales : le HAUT de la jaquette reste visible et non rogné.
+ * Les autres tuiles (BD, films/séries, livres/magazines, JDR/plateau) ne
+ * passent plus par cette fonction : elles sont en PLEIN CADRE object-cover
+ * object-center dans toutes les vues (collections + dashboard), alignées sur
+ * les tuiles Jeux vidéo / Disques.
  */
-export function coverFit() {
-  return 'object-contain'
+export function coverFit(type, size = 'md') {
+  // `sm` = tuiles du Dashboard « Derniers ajouts » : object-cover ancré par le
+  // HAUT (object-top) — même contrat que les autres sous-sections de
+  // Derniers Ajouts (BD / Jeux vidéo / Livres-Magazines / JDR-Plateau /
+  // Films-Séries). `md` = collections : jaquette intégrale en object-contain.
+  return size === 'sm' ? 'object-cover object-top' : 'object-contain'
 }
 
 /**

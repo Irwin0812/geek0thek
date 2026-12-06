@@ -29,7 +29,7 @@ const {
 } = require('../utils/discogsClient');
 const { canEditItem, canConsult } = require('../middlewares/auth');
 const { findArtistId, ensureArtist, removeArtistImageGlobally } = require('../utils/artistService');
-const { convertFileToWebP } = require('../utils/imageProcessor');
+const { convertFileToWebP, imageQualityInfoFromFile, resolveSharpenOption } = require('../utils/imageProcessor');
 // Service GÉNÉRIQUE de nettoyage des fichiers d'image uploadés (suppression
 // physique + orphan check) — partagé par toutes les entités (BD, vinyle,
 // artiste, avatar, futures collections).
@@ -51,12 +51,6 @@ function toVinylDto(row) {
     // (contamination legacy) -> null EXPLICITE ; c'est le frontend qui retombe
     // alors sur l'image par défaut img/no_group.jpg (repli propre).
     artistImage: artistImageUrlOf(row),
-    // ENTITÉ ARTISTE : id de l'entité (table `artists`) + genre de référence
-    // porté par l'entité — transmis au frontend pour l'édition rapide du
-    // style/genre après import et la propagation à tous les albums de
-    // l'artiste/groupe (null si base non migrée « artists »).
-    artistId: row.artist_id != null ? Number(row.artist_id) : null,
-    artistGenre: row.artist_genre || null,
     title: row.title,
     trackCount: Number(row.track_count),
     tracklist: row.tracklist,
@@ -149,8 +143,22 @@ function normalizeStoredCoverPath(value) {
   // garde que le chemin local. Une vraie URL distante (sans "/uploads/") est
   // conservée telle quelle pour être téléchargée.
   if (/^https?:\/\//i.test(raw)) {
-    const idx = raw.indexOf('/uploads/');
-    return idx >= 0 ? raw.slice(idx) : raw;
+    // URL complète servie PAR CE SITE (http://…/uploads/vinyls/…) : on ne garde
+    // que le chemin local. ⚠ On retire l'origine UNIQUEMENT si le CHEMIN de
+    // l'URL commence par "/uploads/" — une vraie URL distante dont le chemin
+    // CONTIENT "/uploads/" (ex. https://static.tvmaze.com/uploads/images/…jpg)
+    // est conservée telle quelle pour être téléchargée. L'ancien
+    // indexOf('/uploads/') la tronquait en faux chemin local
+    // ("/uploads/images/…") : plus reconnue comme URL http(s), elle retombait
+    // sur « chemin inconnu » -> null, et la jaquette importée était perdue au
+    // profit de la lettrine.
+    // Le sous-dossier DOIT être un dossier de uploads CONNU de l'application :
+    // une URL tierce dont le chemin contient "/uploads/" mais un AUTRE
+    // sous-dossier (ex. TVmaze https://static.tvmaze.com/uploads/images/…jpg)
+    // n'est PAS notre site et est conservée telle quelle pour téléchargement.
+    const m = raw.match(/^https?:\/\/[^\/]+(\/uploads\/(?:movies|vinyls|comics|artists|series|games|books|tabletop|avatars)\/.*)$/i);
+    if (m) return m[1];
+    return raw;
   }
   if (!raw) return raw;
   if (raw.startsWith('/uploads/')) return raw;
@@ -166,16 +174,33 @@ function normalizeStoredCoverPath(value) {
 /**
  * Récupère le chemin d'accès final de la jaquette à partir de la requête :
  * - fichier téléversé (field "cover")   -> chemin local dans le volume de uploads
- * - field "coverRemoteUrl" (http/https) -> téléchargement distant => stockage local
+ * - field "coverRemoteUrl" (http/https) -> téléchargement distant => stockage
+ *   local ; en cas d'échec du téléchargement, repli PROPRE sur l'URL distante
+ *   elle-même (jamais null pour une URL valide — la jaquette importée est
+ *   alors affichée via le proxy d'image même origine /api/image-proxy)
  * - field "coverRemoteUrl" = chemin local existant (aucune nouvelle jaquette)
  *   -> null : l'appelant conserve la jaquette existante
  * Le champ est stocké sous forme de chemin relatif "/uploads/vinyls/<fichier>".
+ * Renvoie le chemin stocké (ou l'URL distante en repli propre) — ou null si
+ * aucune nouvelle jaquette n'est demandée. Les dimensions natives + basse
+ * résolution (largeur OU hauteur < 500 px -> couverture pixelisée) sont
+ * remises à l'appelant via l'objet optionnel `metaOut` `{ width, height,
+ * isLowRes }`, exposé dans la réponse API (alerte non bloquante front).
  * @param {string|null} existingCover chemin local de la jaquette actuelle (en
  *        édition). Le frontend le renvoie tel quel dans "coverRemoteUrl"
  *        lorsqu'aucune nouvelle jaquette n'est fournie ; il ne doit PAS être
  *        traité comme une URL distante (ce qui provoquait une erreur 400).
+ * @param {object} [metaOut] objet optionnel rempli avec `{ width, height,
+ *        isLowRes }` (null si aucune nouvelle jaquette ou image illisible).
  */
-async function resolveCover(req, existingCover = null) {
+async function resolveCover(req, existingCover = null, metaOut) {
+  // Valeurs par défaut : aucune nouvelle jaquette (ou repli URL distante dont
+  // les dimensions ne sont pas mesurées localement) -> width/height null.
+  if (metaOut && typeof metaOut === 'object') {
+    metaOut.width = null;
+    metaOut.height = null;
+    metaOut.isLowRes = false;
+  }
   // ⚠ Le formulaire « Ajouter / Modifier un disque » envoie AUSSI le champ
   // "artistImage" (image d'ARTISTE — cf. routes/vinylRoutes.js
   // upload.fields([...]) et resolveArtistImage ci-dessous) : les fichiers
@@ -196,14 +221,23 @@ async function resolveCover(req, existingCover = null) {
     // downloadRemoteCover() (monter le chemin SANS le préfixe "/uploads"
     // faisait pointer le client vers <origine>/vinyls/… qui ne correspond à
     // aucune route statique : la jaquette disparaissait après enregistrement).
-    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 82, max
+    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 85, max
     // 1000×1000 px) avant stockage — seul le format compressé reste sur le
     // volume. En cas d'échec de conversion, convertFileToWebP renvoie le
     // chemin d'origine (repli : l'image n'est jamais perdue). On MUTER
     // coverFile.path pour que TOUS les nettoyages en aval (rmSync(f.path) —
     // rejet artiste/jaquette, validation 400…) suppriment bien le bon fichier.
-    coverFile.path = await convertFileToWebP(coverFile.path);
+    // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+    // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+    coverFile.path = await convertFileToWebP(coverFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
     const rel = path.relative(env.uploadDir, coverFile.path).split(path.sep).join('/');
+    // Dimensions natives + basse résolution (mesurées sur le fichier converti).
+    const quality = await imageQualityInfoFromFile(coverFile.path);
+    if (metaOut && typeof metaOut === 'object') {
+      metaOut.width = quality ? quality.width : null;
+      metaOut.height = quality ? quality.height : null;
+      metaOut.isLowRes = Boolean(quality && quality.isLowRes);
+    }
     return rel ? `/uploads/${rel}` : `/uploads/${path.basename(coverFile.path)}`;
   }
   const remoteUrl = normalizeStoredCoverPath(req.body.coverRemoteUrl);
@@ -216,7 +250,18 @@ async function resolveCover(req, existingCover = null) {
   if (!/^https?:\/\//i.test(remoteUrl) || remoteUrl === normalizeStoredCoverPath(existingCover)) {
     return null;
   }
-  return downloadRemoteCover(remoteUrl);
+  // URL distante http/https : téléchargement + stockage local. En cas d'échec,
+  // repli PROPRE sur l'URL distante elle-même (jamais null pour une URL valide
+  // — sinon la jaquette importée serait perdue au profit de la lettrine) : le
+  // front la sert via le proxy même origine /api/image-proxy.
+  try {
+    const localPath = await downloadRemoteCover(remoteUrl, metaOut);
+    console.log(`[disques] Jaquette téléchargée localement : ${localPath}`);
+    return localPath;
+  } catch (err) {
+    console.warn(`[disques] Téléchargement de la jaquette impossible (${err.message}) : repli sur l'URL distante ${remoteUrl}`);
+    return remoteUrl;
+  }
 }
 
 // ------------------------------------------------------------
@@ -391,7 +436,9 @@ async function resolveArtistImage(req) {
     // convertFileToWebP renvoie le chemin d'origine — l'image n'est jamais
     // perdue). On MUTER artistFile.path pour que TOUS les nettoyages en aval
     // (removeUnusedArtistFiles / rmSync(f.path)) suppriment bien le bon fichier.
-    artistFile.path = await convertFileToWebP(artistFile.path);
+    // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+    // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+    artistFile.path = await convertFileToWebP(artistFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
     return localArtistFilePath(artistFile);
   }
 
@@ -630,6 +677,50 @@ async function syncArtistGenre(artistName, genre = null) {
 }
 
 /**
+ * PROPAGATION PONCTUELLE du GENRE MUSICAL à TOUS les disques d'un artiste —
+ * action de MISE À JOUR EXPLICITE demandée par l'utilisateur (drapeau
+ * `propagate_genre` / `applyToArtistAlbums` du formulaire « Modifier le
+ * disque ») : le genre saisi est écrit sur l'ENTITÉ Artiste (table `artists`)
+ * ET sur toutes les lignes `vinyls` rattachées au même artiste/groupe —
+ * mêmes cibles que syncArtistEntity (entité `artist_id` + lignes legacy par
+ * nom strict, tous users).
+ * Ce n'est PAS une règle permanente ni un verrouillage : c'est un batch
+ * UPDATE ponctuel — les disques conservent ensuite leur genre et chacun peut
+ * être modifié individuellement plus tard (sans propagation) sans être
+ * réécrasé automatiquement. Non bloquant : toute panne (base non migrée
+ * « artists »…) ne doit JAMAIS empêcher la modification du disque courant —
+ * celui-ci porte déjà le genre via l'INSERT / UPDATE principal.
+ * @param {string} artistName nom d'affichage tel qu'enregistré sur le disque
+ * @param {string|null} genre genre musical à propager — null : aucune écriture
+ * @returns {Promise<number>} nombre de disques mis à jour (0 si aucun).
+ */
+async function propagateGenreToArtist(artistName, genre = null) {
+  const name = String(artistName || '').trim();
+  const g = String(genre || '').trim() || null;
+  if (!name || !g) return 0;
+
+  // 1) Entité Artiste : création si absente + genre de référence mis à jour.
+  const ent = await ensureArtist(name, null);
+  const targetId = ent.artistId;
+  if (targetId == null) return 0;
+  await query(
+    'UPDATE artists SET genre = $1, updated_at = now() WHERE id = $2',
+    [g, targetId]
+  );
+
+  // 2) Batch UPDATE de TOUS les disques de cet artiste (tous users) :
+  //    lignes rattachées à l'entité + lignes legacy sans entité par nom strict.
+  const { rowCount } = await query(
+    `UPDATE vinyls SET genre = $3, updated_at = now()
+     WHERE (artist_id IS NOT NULL AND artist_id = $1)
+        OR (artist_id IS NULL AND btrim(artist) = $2)`,
+    [targetId, name, g]
+  );
+
+  return rowCount || 0;
+}
+
+/**
  * Renvoie le GENRE MUSICAL par défaut porté par l'ENTITÉ Artiste (table
  * `artists`) pour un nom donné — null si inconnu ou jamais défini. Sert au
  * pré-remplissage du champ « Genre » à la création d'un album : les futurs
@@ -653,47 +744,36 @@ async function defaultGenreOfArtist(artistName) {
 }
 
 /**
- * PROPAGATION PONCTUELLE du genre musical à TOUS les disques d'un artiste —
- * action de mise à jour explicite demandée par le formulaire (« Appliquer ce
- * genre à tous les albums de cet artiste/groupe ») : UPDATE en base du champ
- * `genre` de toutes les lignes rattachées au même artiste (entité `artist_id`
- * + lignes legacy sans entité par nom strict — mêmes cibles que
- * syncArtistEntity), tous users.
- *  - C'EST une action ponctuelle : elle n'installe AUCUN verrouillage ni règle
- *    automatique permanente — chaque disque reste modifiable individuellement
- *    par la suite (aucun ré-écrasement automatique des éditions ultérieures) ;
- *  - l'ENTITÉ Artiste reçoit aussi le genre (référence des futurs albums, cf.
- *    syncArtistGenre) ;
- *  - le disque courant est inclus dans l'UPDATE (idempotent : il porte déjà la
- *    valeur écrite par l'UPDATE principal de createVinyl / updateVinyl).
- * Non bloquant : toute panne (base non migrée « artists »…) ne doit JAMAIS
- * empêcher la création / la modification du disque — le genre reste écrit sur
- * la ligne courante par l'INSERT / UPDATE principal.
+ * Renvoie le GENRE DE RÉFÉRENCE d'un artiste : le genre du TOUT PREMIER disque
+ * de cet artiste déjà stocké en base — le plus ancien par ordre d'insertion
+ * (created_at, puis id). null si l'artiste n'a encore aucun disque, ou si son
+ * premier disque n'a pas de genre. Lecture seule, non bloquante : toute panne
+ * (base non migrée « artists »…) renvoie null — le contrôleur retombe alors sur
+ * le genre fourni par le formulaire (CAS A).
+ * Rattachement des disques à l'artiste : lignes rattachées à l'ENTITÉ
+ * (`artist_id`) + lignes legacy sans entité par nom strict — mêmes cibles que
+ * syncArtistEntity.
  * @param {string} artistName nom d'affichage tel qu'enregistré sur le disque
- * @param {string|null} genre genre musical à propager — null : aucune écriture
- * @returns {Promise<number>} nombre de lignes mises à jour (0 si inconnu).
+ * @returns {Promise<string|null>} genre du tout premier disque, ou null.
  */
-async function propagateGenreToArtist(artistName, genre = null) {
+async function firstDiscGenreOfArtist(artistName) {
   const name = String(artistName || '').trim();
-  const g = String(genre || '').trim() || null;
-  if (!name || !g) return 0;
+  if (!name) return null;
   try {
     const artistId = await findArtistId(name);
-    const { rowCount } = await query(
-      `UPDATE vinyls SET genre = $1, updated_at = now()
-       WHERE (artist_id IS NOT NULL AND artist_id = $2)
-          OR (artist_id IS NULL AND btrim(artist) = $3)`,
-      [g, artistId, name]
+    const { rows } = await query(
+      `SELECT genre FROM vinyls
+       WHERE ((artist_id IS NOT NULL AND artist_id = $1)
+              OR (artist_id IS NULL AND btrim(artist) = $2))
+         AND genre IS NOT NULL AND btrim(genre) <> ''
+       ORDER BY created_at ASC, id ASC
+       LIMIT 1`,
+      [artistId, name]
     );
-    // Référence de l'ENTITÉ Artiste (pré-remplissage des futurs albums).
-    await syncArtistGenre(name, g);
-    return rowCount || 0;
-  } catch (err) {
-    console.warn(
-      `[genre] Propagation du genre « ${g} » à tous les disques de « ${name} » impossible :`,
-      err.message
-    );
-    return 0;
+    return rows[0] && rows[0].genre ? String(rows[0].genre).trim() : null;
+  } catch {
+    // Base non migrée (table `artists` absente) : aucun genre de référence.
+    return null;
   }
 }
 
@@ -844,16 +924,14 @@ function cleanVinyl(body) {
 async function listMyVinyls(req, res, next) {
   try {
     const q = String(req.query.q || '').trim();
-    // JOIN entité Artiste : genre de référence (artists.genre) exposé au
-    // frontend pour l'édition rapide du style/genre + propagation.
-    let sql = 'SELECT v.*, a.genre AS artist_genre FROM vinyls v LEFT JOIN artists a ON a.id = v.artist_id WHERE v.user_id = $1';
+    let sql = 'SELECT * FROM vinyls WHERE user_id = $1';
     const params = [req.user.id];
     if (q) {
       params.push(`%${q}%`);
-      sql += ` AND (v.artist ILIKE $2 OR v.title ILIKE $2 OR v.genre ILIKE $2
-                    OR v.label ILIKE $2 OR v.barcode ILIKE $2)`;
+      sql += ` AND (artist ILIKE $2 OR title ILIKE $2 OR genre ILIKE $2
+                    OR label ILIKE $2 OR barcode ILIKE $2)`;
     }
-    sql += ' ORDER BY v.release_date DESC NULLS LAST, v.created_at DESC';
+    sql += ' ORDER BY release_date DESC NULLS LAST, created_at DESC';
     const { rows } = await query(sql, params);
     return res.json({ vinyls: rows.map(toVinylDto), total: rows.length });
   } catch (err) {
@@ -874,16 +952,14 @@ async function listVinylsByUser(req, res, next) {
       return res.status(403).json({ error: 'Accès réservé au propriétaire, à un administrateur ou à un utilisateur autorisé en consultation.' });
     }
     const q = String(req.query.q || '').trim();
-    // JOIN entité Artiste : genre de référence (artists.genre) exposé au
-    // frontend pour l'édition rapide du style/genre + propagation.
-    let sql = 'SELECT v.*, a.genre AS artist_genre FROM vinyls v LEFT JOIN artists a ON a.id = v.artist_id WHERE v.user_id = $1';
+    let sql = 'SELECT * FROM vinyls WHERE user_id = $1';
     const params = [userId];
     if (q) {
       params.push(`%${q}%`);
-      sql += ` AND (v.artist ILIKE $2 OR v.title ILIKE $2 OR v.genre ILIKE $2
-                    OR v.label ILIKE $2 OR v.barcode ILIKE $2)`;
+      sql += ` AND (artist ILIKE $2 OR title ILIKE $2 OR genre ILIKE $2
+                    OR label ILIKE $2 OR barcode ILIKE $2)`;
     }
-    sql += ' ORDER BY v.release_date DESC NULLS LAST, v.created_at DESC';
+    sql += ' ORDER BY release_date DESC NULLS LAST, created_at DESC';
     const { rows } = await query(sql, params);
     const { rows: ownerRows } = await query(
       'SELECT id, login, first_name, last_name FROM users WHERE id = $1',
@@ -932,10 +1008,9 @@ async function listPublicVinyls(req, res, next) {
       clauses.push(`(v.label ILIKE $${params.length})`);
     }
     const sql = `
-      SELECT v.*, a.genre AS artist_genre, u.first_name AS owner_first_name, u.last_name AS owner_last_name
+      SELECT v.*, u.first_name AS owner_first_name, u.last_name AS owner_last_name
       FROM vinyls v
       JOIN users u ON u.id = v.user_id
-      LEFT JOIN artists a ON a.id = v.artist_id
       WHERE ${clauses.join(' AND ')}
       ORDER BY v.release_date DESC NULLS LAST, v.created_at DESC`;
     const { rows } = await query(sql, params);
@@ -1008,21 +1083,16 @@ async function createVinyl(req, res, next) {
     //     règle permanente (chaque disque reste modifiable individuellement
     //     ensuite, sans propagation).
     // --------------------------------------------------------------
-    // DRAPEAU DE PROPAGATION EXPLICITE (checkbox du formulaire « Appliquer ce
-    // genre à tous les albums de cet artiste/groupe ») : le genre saisi est
-    // conservé tel quel et, APRÈS l'INSERT, propagé à TOUS les autres disques
-    // de l'artiste — action PONCTUELLE sans verrouillage ni règle permanente
-    // (chaque disque reste modifiable individuellement par la suite).
     const propagateGenre = asBoolean(
-      req.body.propagate_genre ?? req.body.propagateGenre ?? req.body.applyToArtistAlbums ?? false
+      req.body.propagate_genre ?? req.body.propagateGenre ?? req.body.applyToArtistAlbums
     );
     if (!values.genre) {
-      // Sans genre fourni : repli sur le genre porté par l'ENTITÉ Artiste
-      // (table `artists`) — lecture seule, non bloquante (base non migrée ->
-      // null : aucun pré-remplissage).
       values.genre = await defaultGenreOfArtist(values.artist);
     }
-    const coverUrl = await resolveCover(req);
+    // Dimensions natives + basse résolution de la jaquette (remises par
+    // resolveCover via l'objet metaOut, exposées dans la réponse API).
+    const coverMeta = {};
+    const coverUrl = await resolveCover(req, null, coverMeta);
     if (!coverUrl) {
       // La route utilise upload.fields() : les fichiers arrivent dans
       // req.files champ par champ (jaquette "cover" + photo "artistImage") —
@@ -1037,6 +1107,7 @@ async function createVinyl(req, res, next) {
         error: 'Jaquette requise : téléversez un fichier ou renseignez une URL distante.',
       });
     }
+    console.log(`[disques] Création « ${values.title} » — jaquette stockée : ${coverUrl}`);
     // --------------------------------------------------------------
     // IMAGE D'ARTISTE (photo / logo) — portée par la colonne
     // `vinyls.artist_image` : 1. si le formulaire en fournit une
@@ -1229,7 +1300,12 @@ async function createVinyl(req, res, next) {
         );
       }
     }
-    return res.status(201).json({ vinyl: toVinylDto(rows[0]) });
+    // Dimensions natives + basse résolution de la jaquette stockée (exposées
+    // au frontend pour l'alerte non bloquante « image pixelisée à l'affichage »).
+    return res.status(201).json({
+      vinyl: toVinylDto(rows[0]),
+      imageQuality: { width: coverMeta.width ?? null, height: coverMeta.height ?? null, isLowRes: Boolean(coverMeta.isLowRes) },
+    });
   } catch (err) {
     if (err instanceof MusicBrainzError) {
       return res.status(err.status).json({ error: err.message });
@@ -1310,14 +1386,16 @@ async function updateVinyl(req, res, next) {
     const { error, values } = cleanVinyl(req.body);
     if (error) return res.status(400).json({ error });
 
-    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 82, max
+    // ⚙ CONVERSION WEBP : le fichier est converti en WebP (qualité 85, max
     // 1000×1000 px) APRÈS la validation du body — si la validation échoue
     // (400), l'original reste sur disque (même comportement qu'avant : orphelin
     // nettoyé par le client ou par un prochain upload). On MUTER
     // manualArtistFile.path pour que TOUS les consommateurs aval (chemin stocké
     // + removeUnusedArtistFiles / rmSync(f.path)) voient le bon fichier.
     if (manualArtistFile) {
-      manualArtistFile.path = await convertFileToWebP(manualArtistFile.path);
+      // ⚙ NETTETÉ CONDITIONNELLE : sharpening doux uniquement si l'image est
+      // détectée molle/floue ('auto') ou si le formulaire l'a demandé ("true").
+      manualArtistFile.path = await convertFileToWebP(manualArtistFile.path, { sharpen: resolveSharpenOption(req.body.sharpen) });
       manualArtistUploadPath = localArtistFilePath(manualArtistFile);
     }
 
@@ -1335,21 +1413,10 @@ async function updateVinyl(req, res, next) {
     //     règle permanente (chaque disque reste modifiable individuellement
     //     ensuite, sans propagation).
     // --------------------------------------------------------------
-    // DRAPEAU DE PROPAGATION EXPLICITE (checkbox du formulaire « Appliquer ce
-    // genre à tous les albums de cet artiste/groupe ») : le genre saisi est
-    // conservé tel quel et, APRÈS l'UPDATE, propagé à TOUS les autres disques
-    // de l'artiste — action PONCTUELLE sans verrouillage ni règle permanente
-    // (chaque disque reste modifiable individuellement par la suite). Sans le
-    // drapeau : mise à jour UNIQUEMENT du disque ciblé (WHERE id = $1) —
-    // modification ponctuelle ultérieure garantie, jamais ré-écrasée
-    // automatiquement.
     const propagateGenre = asBoolean(
-      req.body.propagate_genre ?? req.body.propagateGenre ?? req.body.applyToArtistAlbums ?? false
+      req.body.propagate_genre ?? req.body.propagateGenre ?? req.body.applyToArtistAlbums
     );
     if (!values.genre) {
-      // Sans genre fourni : repli sur le genre porté par l'ENTITÉ Artiste
-      // (table `artists`) — lecture seule, non bloquante (base non migrée ->
-      // null : aucun pré-remplissage).
       values.genre = await defaultGenreOfArtist(values.artist);
     }
 
@@ -1373,6 +1440,9 @@ async function updateVinyl(req, res, next) {
     );
 
     let coverUrl = vinyl.cover_url;
+    // Dimensions natives + basse résolution de la NOUVELLE jaquette (remises
+    // par resolveCover via l'objet metaOut ; null si aucune nouvelle jaquette).
+    const coverMeta = {};
     if (wantRemoveCover) {
       // SUPPRESSION EXPLICITE de la jaquette : NULL forcé sur cover_url. Un
       // fichier « cover » fourni malgré le drapeau est retiré du volume, et
@@ -1391,16 +1461,15 @@ async function updateVinyl(req, res, next) {
       // En l'absence de nouvelle jaquette, "coverRemoteUrl" contient le chemin
       // local existant : resolveCover le détecte et renvoie null (on conserve
       // la jaquette actuelle au lieu de lever une erreur 400).
-      const newCover = await resolveCover(req, vinyl.cover_url);
+      const newCover = await resolveCover(req, vinyl.cover_url, coverMeta);
       if (newCover) {
         coverUrl = newCover;
-        if (newCover.startsWith('/uploads/')) {
-          // Retire l'ancienne jaquette locale (chemin physique résolu avec ou
-          // sans le sous-dossier "vinyls/") lorsqu'elle diffère du nouveau
-          // chemin stocké.
-          if (String(vinyl.cover_url || '') !== newCover) {
-            deleteLocalCoverFile(vinyl.cover_url);
-          }
+        // Retire l'ancienne jaquette LOCALE lorsqu'elle diffère du nouveau
+        // chemin stocké — y compris quand le nouveau chemin est une URL
+        // distante en repli PROPRE (téléchargement local échoué) : l'ancien
+        // fichier devient orphelin (jamais partagé avec un autre disque).
+        if (String(vinyl.cover_url || '') !== coverUrl && String(vinyl.cover_url || '').startsWith('/uploads/')) {
+          deleteLocalCoverFile(vinyl.cover_url);
         }
       }
     }
@@ -1593,11 +1662,6 @@ async function updateVinyl(req, res, next) {
      // propagation ENTITÉ + autres disques a déjà eu lieu dans la branche
      // ci-dessus (syncArtistEntity) — plus aucun « saut » possible.
 
-    // SANS JOIN dans le RETURNING : une clause « FROM artists a WHERE ... »
-    // après RETURNING est invalide en PostgreSQL (« syntax error at or near
-    // "FROM" ») et bloquait TOUTE sauvegarde du disque. Le genre de référence
-    // (artists.genre) n'est pas lu par le frontend dans la réponse du PUT —
-    // la liste est rechargée après sauvegarde (cf. Collection.jsx).
     const updated = await query(
       `UPDATE vinyls SET artist=$1, title=$2, track_count=$3, tracklist=$4, genre=$5,
                          label=$6, release_date=$7, barcode=$8, mbid=$9,
@@ -1740,7 +1804,16 @@ async function updateVinyl(req, res, next) {
         );
       }
     }
-    return res.json({ vinyl: toVinylDto(finalRow) });
+
+    // Dimensions natives + basse résolution de la NOUVELLE jaquette (null si
+    // aucune nouvelle jaquette n'a été fournie — l'ancienne est conservée ;
+    // aussi null pour un repli URL distante dont les dimensions ne sont pas
+    // mesurées localement).
+    const imageQuality = coverUrl && String(coverUrl) !== String(vinyl.cover_url || '')
+      && coverMeta.width != null && coverMeta.height != null
+      ? { width: coverMeta.width, height: coverMeta.height, isLowRes: Boolean(coverMeta.isLowRes) }
+      : null;
+    return res.json({ vinyl: toVinylDto(finalRow), imageQuality });
   } catch (err) {
     if (err instanceof MusicBrainzError) {
       return res.status(err.status).json({ error: err.message });
@@ -1775,12 +1848,7 @@ async function updateVinyl(req, res, next) {
 async function getVinyl(req, res, next) {
   try {
     const id = Number(req.params.id);
-    // JOIN entité Artiste : genre de référence (artists.genre) exposé au
-    // frontend pour l'édition rapide du style/genre + propagation.
-    const { rows } = await query(
-      'SELECT v.*, a.genre AS artist_genre FROM vinyls v LEFT JOIN artists a ON a.id = v.artist_id WHERE v.id = $1',
-      [id]
-    );
+    const { rows } = await query('SELECT * FROM vinyls WHERE id = $1', [id]);
     const vinyl = rows[0];
     if (!vinyl) return res.status(404).json({ error: 'Disque introuvable.' });
     // Lecture : propriétaire / admin OU destinataire d'un partage « vinyls »

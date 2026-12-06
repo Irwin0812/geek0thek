@@ -144,13 +144,15 @@ async function fetchWithRetry(url, options = {}, { attempts = 2, delayMs = 1500 
 
 /**
  * Télécharge une image distante et la stocke dans /uploads/comics/.
+ * @param {object} [metaOut] objet optionnel rempli avec `{ width, height,
+ *   isLowRes }` (dimensions natives — cf. downloadCoverImageToDir).
  * @returns {Promise<string|null>} chemin local "/uploads/comics/<fichier>" ou null
  */
-async function downloadCoverImage(url) {
+async function downloadCoverImage(url, metaOut) {
   if (!/^https?:\/\//i.test(String(url || ''))) return null;
   const { downloadCoverImageToDir } = require('./musicBrainzClient');
   try {
-    return await downloadCoverImageToDir(url, 'comics');
+    return await downloadCoverImageToDir(url, 'comics', '.jpg', metaOut);
   } catch (err) {
     console.error('[isbn] Téléchargement de la couverture impossible :', err.message);
     return null;

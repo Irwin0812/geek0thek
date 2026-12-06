@@ -14,6 +14,40 @@
    que le thème sombre (cf. index couleurs de theme.js).
    ============================================================ */
 
+/* ============================================================
+   AXERA ROUND — police de l'interface du thème « Médiathèque » :
+   chargée depuis le dossier statique frontend/public/fonts (servi sous
+   /fonts/AxeraRound.ttf par Vite dev et le build, embarqué dans le
+   build Docker). Appliquée à TOUS les textes du thème SAUF les TUILES
+   (.card[data-card] — cartes d'éléments + dossiers parents), la NAVBAR
+   (.cb-navbar) et le FOOTER (.cb-footer) qui conservent
+   leur police d'origine (Alte Haas Grotesk). SCELLÉ sous
+   [data-theme='library'] : aucun autre thème n'est touché.
+   ============================================================ */
+@font-face {
+  font-family: 'Axera Round';
+  src: url('/fonts/AxeraRound.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ARCANE NINE — police DISPLAY de la NAVBAR (.cb-navbar) et du FOOTER
+   (.cb-footer) du thème « Médiathèque » : chargée depuis le dossier statique
+   frontend/public/fonts (servi sous /fonts/ArcaneNine.otf par Vite dev et le
+   build, embarqué dans le build Docker). Remplace « Alte Haas Grotesk »
+   (/uploads/fonts/alte_haas_grotesk/AlteHaasGroteskBold.ttf) UNIQUEMENT sur
+   ces deux zones via --lib-font-nav (variable distincte de --lib-font-titles :
+   Dashboard, bibliothèques et tuiles ne sont JAMAIS touchés). SCELLÉ sous
+   [data-theme='library'] : aucun autre thème n'est touché. */
+@font-face {
+  font-family: 'Arcane Nine';
+  src: url('/fonts/ArcaneNine.otf') format('opentype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
 html[data-theme='library'] {
   /* Chemin absolu de la photo du thème (fichier public/img/bg-library.jpg,
      servi sous /img par nginx / le build Vite / Vite dev). Déclaré sur
@@ -36,13 +70,15 @@ html[data-theme='library'] {
      (cf. règle générique [data-theme] .cb-alphabet button[data-has-matches]
      de src/index.css). */
   --alphabet-active: var(--lib-orange);
-  /* Typographies du thème (polices LOCALES, cf. @font-face en tête de fichier) :
-     ALTE HAAS GROTESK BOLD pour les TITRES / SOUS-TITRES de pages (Dashboard,
-     Mes Disques, Mes BD, Mon Profil…) ET pour la BARRE DE MENU SUPÉRIEURE +
-     le FOOTER. Les replis système garantissent une lisibilité si le .ttf
-     n'est pas encore servi. */
-  --lib-font-titles: 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-  --lib-font-nav: 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+  /* AXERA ROUND pour les TITRES / SOUS-TITRES de pages (Dashboard « BONJOUR »,
+     « DERNIERS AJOUTS », sections DISQUES…, titres de bibliothèques « MES
+     DISQUES » / « MES JDR / PLATEAU »…) : --lib-font-titles est la source
+     unique des lettrages de titres, ré-ancrée ici sur Axera Round (les règles
+     .comic-greeting / .cb-page-title / .cb-group-title / .lib-coll h1 la
+     reprennent). La BARRE DE MENU SUPÉRIEURE + le FOOTER conservent ALTE HAAS
+     GROTESK via --lib-font-nav (variable distincte, jamais touchée ici). */
+  --lib-font-titles: 'Axera Round', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+  --lib-font-nav: 'Arcane Nine', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
 }
 
 [data-theme='library'] {
@@ -97,6 +133,21 @@ html[data-theme='library'] {
   --card-blur: 0px;
   /* Ombre douce plutôt que flou (look épuré). */
   --card-shadow: 0 1px 2px rgba(30, 20, 16, 0.05), 0 8px 24px rgba(30, 20, 16, 0.08);
+  /* Fond OPAQUE dédié aux modales (Export/Import, etc.) : papier blanc franc —
+     aucune transparence sur la photo de fond, prioritaire sur --card-bg. */
+  --export-modal-bg: #ffffff;
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou. */
+  --navbar-dropdown-bg: #ffffff;
+  /* Fond OPAQUE du menu mobile (lg:hidden) : brun de la charte plein — le texte
+     corail des liens reste lisible (contrairement à un fond blanc). */
+  --navbar-mobile-menu-bg: #1e1410;
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #ffffff;
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : papier blanc franc — aucune transparence ni flou,
+     les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #ffffff;
 }
 
 [data-theme='library'] {
@@ -160,6 +211,38 @@ html[data-theme='library'] {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--lib-noir);
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.8),
+    0 2px 6px rgba(255, 255, 255, 0.6);
+}
+
+/* ============================================================
+   TITRES DE BIBLIOTHÈQUES — HOLLYWOOD HILLS (enseigne de cinéma) :
+   EXCLUSIF aux h1 des pages de collections (« MES FILMS / SÉRIES »,
+   « MES LIVRES / MAGAZINES », « MES DISQUES », « MES BD », « MES JEUX
+   VIDÉO », « MES JDR / PLATEAU » + bibliothèque partagée) : ciblage
+   [data-theme='library'] .lib-coll h1 (spécificité 0,2,1 > règle
+   .cb-page-title ci-dessus 0,1,1) → la police Hollywood Hills l'emporte
+   UNIQUEMENT sur ces titres de bibliothèques. Les autres titres du thème
+   (en-tête de bienvenue, titres filles « Nouveau … », sections du
+   Dashboard, titres de groupe) CONSERVENT leur lettrage Alte Haas Grotesk
+   Bold d'origine : aucune autre règle ne les touche.
+   white-space: nowrap + clamp() : le titre tient sur UNE SEULE LIGNE à
+   toutes les largeurs (taille fluide plafonnée à 2rem, réduite sous ~768 px).
+   ============================================================ */
+[data-theme='library'] .lib-coll h1 {
+  /* AXERA ROUND (via --lib-font-titles ré-ancrée en tête de fichier) : les
+     titres de bibliothèques « MES DISQUES » / « MES JDR / PLATEAU »… passent
+     en Axera Round comme le reste des titres du thème. Hollywood Hills est
+     retiré de la pile (il l'emportait sur --lib-font-titles). */
+  font-family: var(--lib-font-titles);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--lib-noir);
+  white-space: nowrap;
+  font-size: clamp(1.35rem, 0.9rem + 2.4vw, 2rem);
+  line-height: 1.15;
   text-shadow:
     0 1px 0 rgba(255, 255, 255, 0.8),
     0 2px 6px rgba(255, 255, 255, 0.6);
@@ -344,6 +427,28 @@ html[data-theme='library'] {
 }
 
 /* ============================================================
+   MODALE « EXPORTER / IMPORTER » — lisibilité des ONGLETS (Export JSON /
+   Export CSV / Import JSON / Import CSV) sur le papier blanc du thème.
+   L'onglet ACTIF porte un fond CLAIR / ACCENTUÉ vif + texte ENCRE foncé
+   (contraste élevé, jamais de texte foncé sur fond sombre) ; l'onglet
+   INACTIF est ré-ancré à l'encre chaude du thème (le gris froid slate-400
+   d'origine serait faible sur le papier). Les couleurs sont des hex OPAQUES
+   en !important : elles écrasent les utilitaires Tailwind du JSX et toute
+   règle de thème. Scellé sous [data-theme='library'] + .export-import-modal :
+   aucune autre page n'est touchée.
+   ============================================================ */
+[data-theme='library'] .export-import-modal [role='tab'][aria-selected='true'] {
+  background: #ffe8d6 !important; /* crème orange CLAIR de la charte (accent doux) */
+  color: #1e1410 !important;      /* ENCRE NOIRE — contraste maximal sur le fond clair */
+}
+[data-theme='library'] .export-import-modal [role='tab']:not([aria-selected='true']) {
+  color: var(--text-muted);       /* encre chaude du thème (au lieu de slate-400) */
+}
+[data-theme='library'] .export-import-modal [role='tab']:not([aria-selected='true']):hover {
+  color: var(--lib-noir);
+}
+
+/* ============================================================
    CHAMPS / BADGES / ICÔNES — cohérence des tons chauds.
    ============================================================ */
 [data-theme='library'] .input {
@@ -369,6 +474,16 @@ html[data-theme='library'] {
   background: var(--bg-raised);
   color: var(--lib-brun);
 }
+
+/* Badges « Statut » de la page admin (Gestion des utilisateurs) : teintes
+   sémantiques NETTES ET CONTRASTÉES sur le thème Library (lumineux) —
+   bleu ciel = Spécial (admin), vert = Actif, jaune = Inscrit, rouge = Inactif.
+   Fond saturé + texte sombre plein : contraste fort sur le fond clair du
+   thème (le jaune passe sur un brun-or foncé pour rester lisible). */
+[data-theme='library'] .badge.bg-sky-500\/20 { background: #38bdf8; color: #082f49; }
+[data-theme='library'] .badge.bg-emerald-500\/20 { background: #34d399; color: #06281c; }
+[data-theme='library'] .badge.bg-yellow-500\/20 { background: #ca8a04; color: #fffbeb; }
+[data-theme='library'] .badge.bg-rose-500\/20 { background: #fb7185; color: #4c0519; }
 
 [data-theme='library'] .icon-btn {
   color: var(--text-subtle);
@@ -705,6 +820,49 @@ html[data-theme='library'] {
   background-color: rgba(230, 57, 70, 0.3);
 }
 
+/* ── B3) MENUS DÉROULANTS — CONTRASTE PERMANENT (correction de la surbrillance
+    sombre illisible). Les options des PANNEAUX DÉROULANTS de la Navbar
+    (« Médiathèques » / « Bibliothèques » / « Ludothèques » + menu utilisateur,
+    sous-menus Thème/Langue) portent des classes Tailwind pensées pour le fond
+    SOMBRE d'origine :
+      * hover:bg-night-700/60  → sur le papier CLAIR du thème, la surbrillance
+        devenait un voile NOIR qui étouffait le libellé (texte sombre sur fond
+        sombre = illisible) ;
+      * bg-night-700 text-gold-300 (élément ACTIF / rangée de bascule OUVERTE)
+        → même problème au repos.
+    Ré-ancrage à la charte : surbrillance ORANGE DOUX + encre NOIRE (contraste
+    maximal, jamais de fond sombre), élément actif = tampon MOUTARDE + encre
+    noire. Ciblage .cb-navbar .card (spécificité 0,3,x+ > utilitaires Tailwind
+    0,1,0 ET > règle de base .card a/button 0,2,1) : les panneaux flottants
+    UNIQUEMENT — la barre haute (liens corail/moutarde) et le menu mobile (fond
+    brun volontairement sombre, texte clair lisible) CONSERVENT leur style.
+    Scellé sous [data-theme='library'] → aucun autre thème n'est touché. */
+[data-theme='library'] .cb-navbar .card a[class*='hover:bg-night-700']:hover,
+[data-theme='library'] .cb-navbar .card button[class*='hover:bg-night-700']:hover {
+  background-color: rgba(255, 107, 53, 0.16);
+  color: var(--lib-noir);
+}
+/* Élément ACTIF (NavLink actif : bg-night-700 text-gold-300) + rangée de
+   bascule OUVERTE du menu utilisateur (bg-night-700/60) : tampon moutarde +
+   encre noire — repère net, jamais de texte sombre sur fond sombre.
+   :not([class*='hover:bg-night']) exclut les éléments FERMÉS dont la classe
+   « hover:bg-night-700/60 » contient le même sous-chaîne. */
+[data-theme='library'] .cb-navbar .card a[class*='bg-night-700']:not([class*='hover:bg-night']),
+[data-theme='library'] .cb-navbar .card button[class*='bg-night-700']:not([class*='hover:bg-night']) {
+  background-color: var(--lib-moutarde);
+  color: var(--lib-noir);
+}
+/* Déconnexion (text-rose-300 hover:bg-rose-500/10) : encre bordeaux de la
+   charte au repos + voile bordeaux doux au survol — contraste net sur le
+   papier clair, jamais de noir. */
+[data-theme='library'] .cb-navbar .card button[class*='text-rose-300'] {
+  color: var(--lib-bordeaux);
+}
+[data-theme='library'] .cb-navbar .card button[class*='hover:bg-rose-500']:hover {
+  background-color: rgba(230, 57, 70, 0.14);
+  color: var(--lib-bordeaux);
+}
+
 /* ── C) BARRE D'ACTIONS (.cb-actions) — compteur, recherche, toolbar, bouton
     « Ajouter ». Le compteur (police GRIS TRÈS CLAIR + ombrage NOIR d'origine,
     index.css .collection-badge) se noierait sur le voile clair : il passe à
@@ -763,12 +921,65 @@ html[data-theme='library'] {
   box-shadow: 0 8px 16px -8px var(--ring);
 }
 
+/* ── C4) BARRE D'ACTIONS SUR UNE SEULE LIGNE — alignement des barres
+     d'en-tête des bibliothèques (« MES JDR / PLATEAU », « MES LIVRES /
+     MAGAZINES »…) sur le modèle de « MES FILMS / SÉRIES » : titre, compteur,
+     recherche, toolbar Grille/Liste ⚙ et bouton « Ajouter » tiennent sur UNE
+     seule ligne horizontale, sans retour à la ligne du bouton d'ajout.
+     Cause : les titres longs (JDR / PLATEAU, LIVRES / MAGAZINES) resserrent
+     la barre .cb-actions sous le lg:flex-row de l'en-tête et `sm:flex-wrap`
+     faisait passer le bouton « Ajouter » sur une seconde ligne.
+     Correctif (thème Médiathèque UNIQUEMENT — scellé sous
+     [data-theme='library'] .lib-coll, inerte ailleurs) :
+       * flex-wrap: nowrap !important → écrase l'utilitaire sm:flex-wrap du
+         JSX (spécificité 0,3,0 > 0,1,0, hors media query) ;
+       * champ de recherche : min-width abaissé (220px → 120px) — il reste le
+         SEUL élément compressible (flex-1) et absorbe le sur-largeur au lieu
+         de forcer le bouton à passer sous la toolbar ;
+       * compteur + bouton « Ajouter » : flex-shrink: 0 + white-space: nowrap
+         (jamais écrasés, jamais coupés) ; padding du bouton compacté ;
+       * titre h1 : plafond de clamp() légèrement abaissé (2rem → 1.75rem)
+         pour libérer la place de la barre sans changer le lettrage.
+     Les tuiles, la navbar et le footer ne sont JAMAIS touchés. */
+[data-theme='library'] .lib-coll .cb-actions {
+  flex-wrap: nowrap !important;
+  gap: 0.5rem;
+}
+/* Champ de recherche (wrapper .flex-1) : min-width réduit pour qu'il puisse
+   se comprimer sous 220px quand le titre de bibliothèque est long. */
+[data-theme='library'] .lib-coll .cb-actions .flex-1 {
+  min-width: 120px;
+}
+/* Compteur (« X jeux de rôle / Y jeux de plateau »…) : jamais de retour à la
+   ligne, jamais compressé. */
+[data-theme='library'] .lib-coll .cb-actions .collection-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* Bouton « Ajouter » : largeur figée (shrink-0), libellé sur une ligne,
+   padding compacté pour tenir dans la barre. */
+[data-theme='library'] .lib-coll .cb-actions .btn-primary {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  font-size: 0.875rem;
+}
+/* Titre de bibliothèque : plafond abaissé (2rem → 1.75rem) — le lettrage
+   Axera Round et le nowrap sont conservés, seule la taille max cède de la
+   place à la barre d'actions. */
+[data-theme='library'] .lib-coll h1 {
+  font-size: clamp(1.25rem, 0.85rem + 2vw, 1.75rem);
+}
+
 /* ── C3) PANNEAU D'OPTIONS DE LA TOOLBAR — PORTALÉ dans <body> (hors du DOM
     de la page, cf. ViewToolbar.jsx) : il est donc ciblé par sa propre classe
     .lib-coll-options posée sur le panneau. Papier clair + encre chaude,
     séparateurs moutarde doux, interrupteurs « ON » en orange de la charte. */
 [data-theme='library'] .lib-coll-options {
-  background: rgba(255, 255, 255, 0.97);
+  /* Papier blanc FRANC (100 % opaque) : aucune transparence — les cartes / la
+     photo de fond ne transparaissent plus à travers le panneau. */
+  background: #ffffff;
   border-color: rgba(230, 161, 0, 0.45);
 }
 [data-theme='library'] .lib-coll-options * {
@@ -893,15 +1104,15 @@ html[data-theme='library'] {
 }
 
 /* ── H) TABLEAU DE GESTION DES UTILISATEURS — lisibilité des données.
-    Les cellules de données (Pseudo / Disques / BD, texte d'origine
-    text-slate-300 pensé pour le fond sombre) sont trop claires sur le papier
-    blanc de la carte : ré-ancrage au BRUN de la charte (var(--lib-brun)) pour
-    un contraste fort et lisible. Ciblage par classe .admin-users-table (posée
-    dans AdminUsers.jsx) + position de colonne (nth-child) : ne touche QUE le
-    tableau des utilisateurs, jamais les autres pages. */
+    Les cellules de données (Pseudo / Email, texte d'origine text-slate-300
+    pensé pour le fond sombre) sont trop claires sur le papier blanc de la
+    carte : ré-ancrage au BRUN de la charte (var(--lib-brun)) pour un contraste
+    fort et lisible. Ciblage par classe .admin-users-table (posée dans
+    AdminUsers.jsx) + position de colonne (nth-child) : ne touche QUE le
+    tableau des utilisateurs, jamais les autres pages. La colonne « Statut »
+    (badge) et la colonne « Actions » (boutons) conservent leurs styles. */
 [data-theme='library'] .admin-users-table td:nth-child(1),
-[data-theme='library'] .admin-users-table td:nth-child(5),
-[data-theme='library'] .admin-users-table td:nth-child(6) {
+[data-theme='library'] .admin-users-table td:nth-child(2) {
   color: var(--lib-brun);
 }
 
@@ -953,4 +1164,57 @@ html[data-theme='library'] {
 }
 [data-theme='library'] .lib-shared div:has(> button[role='switch'][aria-checked='true']) > span {
   color: var(--lib-orange);
+}
+
+/* ============================================================
+   AXERA ROUND — APPLICATION À L'INTERFACE DU THÈME « MÉDIATHÈQUE ».
+   La police est posée sur les RACINES de contenu du thème (héritage CSS) :
+     * .lib-dash    → racine du Dashboard (Dashboard.jsx) ;
+     * .lib-coll    → racines des pages de collections (Collection /
+                      ComicCollection / BooksCollection / MoviesCollection /
+                      Games / Tabletop / SharedCollection) ;
+     * .lib-shared  → racine de « Bibliothèques partagées » (SharedLibraries).
+   EXCLUSIONS STRICTES (aucun sélecteur ci-dessous ne les atteint) :
+     * TUILES — .card[data-card] (cartes d'éléments VinylCard / ComicCard /
+       BookCard / GameCard / TabletopCard / MovieCard ET dossiers parents
+       GroupCard) + lignes de vue liste (li article.card) : aucun texte,
+       titre, badge ou métadonnée à l'intérieur des tuiles ne reçoit
+       Axera Round (héritage coupé par la règle de ré-ancrage ci-dessous) ;
+     * NAVBAR — .cb-navbar (header / nav + menus déroulants) conserve
+       « Alte Haas Grotesk » (règles plus spécifiques en tête de fichier,
+       jamais surchargées ici) ;
+     * FOOTER — .cb-footer conserve « Alte Haas Grotesk » (idem).
+   SCELLÉ sous [data-theme='library'] : aucun autre thème n'est touché.
+   ============================================================ */
+[data-theme='library'] .lib-dash,
+[data-theme='library'] .lib-coll,
+[data-theme='library'] .lib-shared {
+  font-family: 'Axera Round', sans-serif;
+}
+
+/* TUILES : ré-ancrage explicite de la police d'origine (Inter du thème) —
+   coupe l'héritage Axera Round à l'intérieur des cartes d'éléments ET des
+   dossiers parents (data-card) et des lignes de vue liste. */
+[data-theme='library'] .lib-dash .card[data-card],
+[data-theme='library'] .lib-coll .card[data-card],
+[data-theme='library'] .lib-coll li article.card {
+  font-family: var(--app-font);
+}
+
+/* ============================================================
+   CONTRASTE DU BOUTON / MENU DÉROULANT « --- Affichage --- » (thème
+   Médiathèque UNIQUEMENT) — le <select> de tête de la barre alphabétique
+   (LEADING_SELECT_ACCENT_CLS : bg = color-mix accent 14 % sur transparent,
+   text-white) affichait un fond pêche/rosé clair + texte blanc illisible.
+   Fond sombre OPAQUE #1e2433 + texte clair #f8fafc appliqués au sélecteur
+   ET à toutes ses options (<option> / items ouverts). Ciblage strictement
+   [data-theme='library'] .cb-alphabet select : les autres thèmes (Comic
+   Books, Bandes Dessinées…) restent intacts. */
+[data-theme='library'] .cb-alphabet select {
+  background-color: #1e2433;
+  color: #f8fafc;
+}
+[data-theme='library'] .cb-alphabet select option {
+  background-color: #1e2433;
+  color: #f8fafc;
 }

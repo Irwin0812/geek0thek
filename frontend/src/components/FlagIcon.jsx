@@ -75,7 +75,7 @@ export default function FlagIcon({ code, className = '', ...rest }) {
     <svg
       viewBox="0 0 60 40"
       aria-hidden="true"
-      className={`shrink-0 rounded-sm ring-1 ring-white/15 ${className}`}
+      className={`shrink-0 rounded-[2px] ring-1 ring-white/15 ${className}`}
       {...rest}
     >
       {flag}

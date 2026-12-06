@@ -8,20 +8,32 @@
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
-import { GRID_SIZES, coverAspect, coverFit, resolveCoverUrl, releaseDateFr } from './cards.js'
+import { Disc3 } from 'lucide-react'
+import { GRID_SIZES, CARD_HOVER_GLOW, coverAspect, coverFit } from './cards.js'
 import { releaseYear } from './listData.js'
+import CoverImage from './CoverImage.jsx'
+import CategoryFallback from './CategoryFallback.jsx'
+import { useGridImage } from '../utils/gridImageConverter.js'
 
 /**
  * Carte d'un disque (vue grille).
  *
  *  - `view`   : 'card' (default) | 'jukebox' — le format « carte à jouer »
- *    est un rectangle à double bise or, titre en bandeau bas sur la jaquette.
+ *    est un rectangle or, titre en bandeau bas sur la jaquette.
  *  - `size`   : 'md' (collections) | 'sm' (dashboard, images réduites)
- *  - `showTitle` / `showYear` : options de la grille (defaults true)
+ *  - `showTitle` / `showYear` / `showBadges` : options de la grille
+ *    (defaults true) — badges d'information = tags genre/label + ligne
+ *    « N titre(s) ».
+ *  - `imageType` : 'main' | 'banner' | 'logo' | 'thumbnails' — type d'image
+ *    de la grille ; banner/logo/thumbnails sont dérivés côté client par le
+ *    convertisseur Canvas (utils/gridImageConverter.js), repli sur la
+ *    jaquette principale en cas d'échec.
  *  - `showAddedDate` : mode Dashboard « Derniers ajouts » — le badge
- *    d'année haut-gauche est retiré et la DATE DE SORTIE (« Sorti le … »)
- *    descend en pied de carte, sous le badge de genre. Dans les collections
- *    rien ne change : année de sortie en haut-gauche, rien en bas.
+ *    d'année haut-gauche est remplacé par le NOM DU GROUPE / DE L'ARTISTE
+ *    (même style que le badge de série des BD) et la DATE DE SORTIE
+ *    (« Sorti le … ») descend en pied de carte, sous le badge de genre.
+ *    Dans les collections rien ne change : année de sortie en haut-gauche,
+ *    rien en bas.
  */
 function VinylCard({
   vinyl,
@@ -30,6 +42,8 @@ function VinylCard({
   compact = false, // compat (dashboard legacy) → taille réduite
   showTitle = true,
   showYear = true,
+  showBadges = true,
+  imageType = 'main',
   showAddedDate = false,
   actions = null,
   onClick = null,
@@ -40,38 +54,43 @@ function VinylCard({
   // « disques » qui y introduirait du vocabulaire de collection.
   const { t } = useTranslation()
   const s = GRID_SIZES[size] || GRID_SIZES[compact ? 'sm' : 'md']
-  const src = resolveCoverUrl('vinyl', vinyl.coverUrl)
+  // Type d'image de la grille : 'main' → jaquette directe ; banner/logo/
+  // thumbnails → convertisseur Canvas (repli non bloquant sur la jaquette).
+  const src = useGridImage(imageType, vinyl)
   // Disposition des dates — sur le Dashboard (« Derniers ajouts »,
   // `showAddedDate`) :
-  //  - badge superposé HAUT-GAUCHE de la jaquette → RETIRÉ (plus de badge
-  //    d'année « 2021 » ni de date d'ajout) ;
+  //  - badge superposé HAUT-GAUCHE de la jaquette → NOM DU GROUPE / DE
+  //    L'ARTISTE (plus de badge d'année « 2021 » ni de date d'ajout) ;
   //  - pied de carte → DATE DE SORTIE (dto.releaseDate), « Sorti le … », sous
   //    le badge de genre.
   // Hors dashboard : rien ne change (année en haut, rien en bas).
   const year = releaseYear(vinyl)
-  const releaseLabel = releaseDateFr(vinyl.releaseDate)
   // Badge haut-gauche : année de sortie uniquement hors dashboard ; sur le
-  // Dashboard le badge haut-gauche a été retiré (pas d'année, pas de date
-  // d'ajout).
+  // Dashboard, badge = NOM DU GROUPE / DE L'ARTISTE (dto.artist).
   const topLeft = showAddedDate ? null : (showYear ? year : null)
-  // Pied de carte : date de sortie sur le dashboard, rien ailleurs
-  const bottomLabel = showAddedDate ? releaseLabel : null
+  // Badge haut-gauche du Dashboard (« Derniers ajouts ») : NOM DU GROUPE / DE
+  // L'ARTISTE (dto.artist — champ artiste du disque), tronqué proprement si
+  // long (max-w-[75%] + truncate, même gabarit que le badge de série des BD).
+  // Absent si le disque n'a pas d'artiste renseigné.
+  const dashBadge = showAddedDate ? (vinyl.artist || null) : null
+  const topBadge = topLeft || dashBadge
   const jukebox = view === 'jukebox'
 
   return (
     <article
       data-card="vinyl"
       aria-label={onClick ? t('collection.viewSheet', { title: vinyl.title }) : undefined}
-      className={`group relative flex flex-col overflow-hidden transition duration-500 ${
+      className={`group relative flex flex-col overflow-hidden transition duration-200 ${
         jukebox
           ? 'rounded-lg border-2 border-gold-500/60 bg-night-900 shadow-lg shadow-gold-500/10 outline outline-1 outline-gold-500/25 '
           : `card overflow-hidden ${
               // Tuiles du Dashboard « Derniers ajouts » (mode `showAddedDate`) :
-              // effet de SURVOL LUMINEUX ARGENTÉ — bordure gris argenté + halo
-              // clair subtil autour de toute la vignette. Hors dashboard
-              // (grilles des collections), rien ne change.
+              // bordure subtile au repos + SURVOL FLUIDE — légère translation
+              // vers le haut, liseré accent du thème (var(--accent-strong)) et
+              // ombre portée douce. Hors dashboard (grilles des collections),
+              // rien ne change.
               showAddedDate && !jukebox
-                ? 'hover:border-slate-300 hover:shadow-[0_0_15px_rgba(203,213,225,0.25)]'
+                ? `border-white/[0.07] ${CARD_HOVER_GLOW}`
                 : ''
             }`}
       }${onClick ? 'cursor-pointer' : ''} ${jukebox ? 'aspect-[5/7]' : ''}`}
@@ -91,31 +110,36 @@ function VinylCard({
       <div
         className={`relative overflow-hidden bg-gradient-to-br from-night-800 to-night-900 ${coverAspect('vinyl', size)}`}
       >
+        {/* Lettrine UNIQUEMENT si aucune jaquette n'existe en base : une image
+            présente (URL valide) ne retombe jamais sur l'initiale — si son
+            chargement échoue, CoverImage se retire proprement (état React,
+            jamais un style inline qui survivrait à un re-rendu). */}
         {src ? (
-          <img
+          <CoverImage
             src={src}
             alt={t('collection.coverAltVinyl', { title: vinyl.title, artist: vinyl.artist })}
-            loading="lazy"
-            className={`h-full w-full ${coverFit('vinyl')} select-none transition duration-500 group-hover:scale-[1.04]`}
-            onError={(e) => {
-              e.currentTarget.style.visibility = 'hidden'
-            }}
+            className={`h-full w-full ${coverFit('vinyl', size)} select-none transition duration-500 group-hover:scale-[1.04]`}
           />
+        ) : showAddedDate ? (
+          // Dashboard (mockup) : icône disque centrée + « No cover » traduit —
+          // à la place de la lettrine d'origine (collections inchangées).
+          <CategoryFallback icon={<Disc3 size={24} />} labelKey="vinylForm.noCover" />
         ) : (
           <FallbackCover artist={vinyl.artist} />
         )}
 
-        {/* Chips haut de jaquette : année de sortie + collection. Le badge
-            d'année n'est PAS affiché sur le Dashboard (`showAddedDate`) — il
-            a été retiré ; seules les collections montrent l'année
-            haut-gauche. */}
-        {topLeft || vinyl.owner ? (
+        {/* Chips haut de jaquette : année de sortie + collection. Sur le
+            Dashboard (`showAddedDate`), badge haut-gauche = NOM DU GROUPE /
+            DE L'ARTISTE (même style que le badge de série des BD) ; ailleurs,
+            l'année de sortie. */}
+        {topBadge || vinyl.owner ? (
           <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2.5">
-            {topLeft ? (
+            {topBadge ? (
               <span
-                className={`badge border border-night-600 bg-night-950/70 backdrop-blur text-slate-200`}
+                title={topBadge}
+                className={`badge max-w-[75%] truncate border backdrop-blur ${dashBadge ? 'border-gold-500/40 bg-night-950/80 font-bold uppercase tracking-wider text-gold-300' : 'border-night-600 bg-night-950/70 text-slate-200'}`}
               >
-                {topLeft}
+                {topBadge}
               </span>
             ) : (
               <span />
@@ -140,9 +164,6 @@ function VinylCard({
             {/* « Date de sortie » visible aussi en mode carte à jouer
                 (dashboard) : le badge d'année haut-gauche ayant été retiré,
                 elle est la seule information de date sur la vignette. */}
-            {showAddedDate && bottomLabel && (
-              <p className="mt-1 truncate text-[10px] font-medium text-gold-300/80">{t('collection.releasedOn', { date: bottomLabel })}</p>
-            )}
           </div>
         )}
       </div>
@@ -159,35 +180,35 @@ function VinylCard({
                 {vinyl.title}
               </h3>
               {vinyl.artist && (
-                <p className={`text-slate-400 ${s.subtitle}`} title={vinyl.artist}>
-                  {vinyl.artist}
+                // Ligne secondaire discrète (mockup) : « Artiste · Année » sur le
+                // Dashboard (ex. « Metallica · 1983 ») ; artiste seul ailleurs.
+                <p
+                  className={`text-slate-400 ${s.subtitle}`}
+                  title={showAddedDate && year ? `${vinyl.artist} · ${year}` : vinyl.artist}
+                >
+                  {showAddedDate && year ? `${vinyl.artist} · ${year}` : vinyl.artist}
                 </p>
               )}
             </>
           )}
 
-          {(vinyl.genre || vinyl.label) && (
+          {/* Pastilles genre/label : collections uniquement — sur le Dashboard
+              (« Derniers ajouts », `showAddedDate`) la densité est allégée à
+              3 éléments au repos (image, titre, ligne secondaire) sans
+              pastilles superflues ni ligne de date en pied. */}
+          {!showAddedDate && showBadges && (vinyl.genre || vinyl.label) && (
             <div className="mt-0.5 flex flex-wrap gap-1.5">
               {vinyl.genre && <Tag className={s.badge}>{vinyl.genre}</Tag>}
               {vinyl.label && size === 'md' && <Tag muted className={s.badge}>{vinyl.label}</Tag>}
             </div>
           )}
 
-          {size === 'md' && vinyl.trackCount > 0 && (
+          {!showAddedDate && showBadges && size === 'md' && vinyl.trackCount > 0 && (
             // « N titre(s) » traduit (clé plurielle existante) + suffixe brut
             // « · n° {code-barres} » tel quel (comportement d'origine gardé).
             <p className="mt-1 text-xs text-slate-500">
               {t('collection.tracksBadge', { count: vinyl.trackCount })}
               {vinyl.barcode ? ` · n° ${vinyl.barcode}` : ''}
-            </p>
-          )}
-
-          {/* « Date de sortie » en bas de carte (dashboard), sous le badge de
-              genre : seul repère de date de la vignette, le badge d'année
-              haut-gauche ayant été retiré sur le Dashboard. */}
-          {showAddedDate && bottomLabel && !actions && (
-            <p className="mt-auto pt-1 text-[11px] font-medium text-slate-400" title={bottomLabel}>
-              {t('collection.releasedOn', { date: bottomLabel })}
             </p>
           )}
 

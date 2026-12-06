@@ -114,12 +114,20 @@ const MIGRATIONS = [
     ],
   },
   // Langue préférée de l'utilisateur (code ISO 639-1, ex. « fr », « en ») :
-  // NOT NULL DEFAULT 'en' (anglais = langue par défaut tant que l'utilisateur
-  // n'a pas fait de choix explicite), comme les autres préférences du profil.
+  // NOT NULL, comme les autres préférences du profil.
   {
     name: 'users.language',
     statements: [
-      `ALTER TABLE users ADD COLUMN IF NOT EXISTS language VARCHAR(5) NOT NULL DEFAULT 'en';`,
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS language VARCHAR(5) NOT NULL DEFAULT 'fr';`,
+    ],
+  },
+  // La langue par défaut de l'application est désormais l'anglais : tant que
+  // l'utilisateur n'a pas fait de choix explicite (PATCH /profile/language),
+  // le profil s'initialise en « en ». Les valeurs déjà enregistrées ne sont
+  // PAS modifiées — seul le défaut de la colonne change.
+  {
+    name: 'users.language-default-en',
+    statements: [
       `ALTER TABLE users ALTER COLUMN language SET DEFAULT 'en';`,
     ],
   },
@@ -613,6 +621,56 @@ const MIGRATIONS = [
       'ALTER TABLE users ADD COLUMN IF NOT EXISTS is_donor BOOLEAN NOT NULL DEFAULT FALSE;',
     ],
   },
+  // SUIVI DE CONNEXION / RÉINITIALISATION DU MOT DE PASSE — colonnes de la
+  // page « Gestion des utilisateurs » (colonne « Statut » : Actif / Inscrit /
+  // Inactif, cf. utils/userStatus.js) :
+  //   last_login_at      — date de DERNIÈRE connexion réussie (mise à jour par
+  //                        POST /api/auth/login et /api/auth/verify-totp).
+  //                        NULL = jamais connecté.
+  //   password_reset_at  — date de la DERNIÈRE RÉINITIALISATION du mot de passe
+  //                        (lien « mot de passe oublié » consommé, ou onboarding
+  //                        forcé validé). NULL = jamais réinitialisé.
+  // Les deux colonnes sont NULLABLES : aucune donnée existante n'est affectée
+  // et le calcul du statut gère proprement les NULL. Idempotent :
+  // ADD COLUMN IF NOT EXISTS.
+  {
+    name: 'users.login-reset-tracking',
+    statements: [
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;',
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ;',
+    ],
+  },
+  // RATTRAPAGE IDÉMPOTENT — last_login_at des comptes EXISTANTS. La colonne
+  // last_login_at a été ajoutée en cours de vie du projet : les connexions
+  // ANTERIEURES à son application n'ont JAMAIS été tracées, donc un compte
+  // actif (Lenny / Christel) peut avoir last_login_at NULL alors qu'il s'est
+  // connecté récemment et a changé son mot de passe. Or changer son mot de
+  // passe EXIGE une authentification : password_changed_at est donc une borne
+  // basse VALIDE de la dernière connexion. On remplit last_login_at (UNIQUEMENT
+  // quand il est NULL) avec password_changed_at — jamais l'inverse, jamais de
+  // sur-écriture d'une date déjà tracée. Idempotent : au 2e passage aucune
+  // ligne ne correspond plus (last_login_at déjà renseigné).
+  {
+    name: 'users.last-login-backfill',
+    statements: [
+      `UPDATE users SET last_login_at = password_changed_at
+       WHERE last_login_at IS NULL AND password_changed_at IS NOT NULL;`,
+    ],
+  },
+  // QUOTA DE STOCKAGE DB (colonne « Volume DB » de la page admin) — colonne
+  // users.storage_quota_bytes : taille allouée EN OCTETS au compte. NULL =
+  // non définie explicitement : le backend retombe alors sur la valeur par
+  // défaut par utilisateur (env USER_STORAGE_QUOTA_MB, défaut 100 Mo).
+  // Nullable : aucune donnée existante n'est affectée ; un quota nul/négatif
+  // est traité comme « non défini » (défaut) et le pourcentage renvoyé est
+  // alors calculé sans division par zéro (cf. computeStoragePercent).
+  // Idempotent : ADD COLUMN IF NOT EXISTS.
+  {
+    name: 'users.storage-quota',
+    statements: [
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_quota_bytes BIGINT;',
+    ],
+  },
   // ÉLARGISSEMENT DES COLONNES TEXTE LIBRE — les valeurs renvoyées par les
   // API externes (MusicBrainz / Discogs / Last.fm / Google Books / Open
   // Library) et saisies librement dépassent régulièrement VARCHAR(120/255) :
@@ -717,7 +775,6 @@ const MIGRATIONS = [
        WHERE u.is_public = TRUE AND u.share_comics = TRUE;`,
     ],
   },
-
   // TOTAL D'ALBUMS d'une SÉRIE (BD) — series.total_albums : nombre d'albums de
   // la série, saisi MANUELLEMENT dans le formulaire « Ajouter / modifier une
   // BD » (menu déroulant 1–99, vide = null ; écriture non bloquante par le
@@ -731,6 +788,565 @@ const MIGRATIONS = [
       'ALTER TABLE series ADD COLUMN IF NOT EXISTS total_albums INTEGER;',
     ],
   },
+  // BIBLIOTHÈQUE JEUX VIDÉO — table `video_games` (module CRUD /api/games,
+  // même pattern que vinyls/comics) : un jeu par ligne, couvertures stockées
+  // LOCALEMENT dans <uploads>/games/ (téléchargement des URL distantes inclus,
+  // conversion WebP). Convention du registre dashboard (MEDIA_SOURCES) :
+  //   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  //   title      TEXT NOT NULL,
+  //   added_date DATE NOT NULL DEFAULT CURRENT_DATE  (date d'ajout métier),
+  //   platform   = champ « Nom » de la tuile du dashboard.
+  // + flag de partage public `users.share_video_games` (même pattern que
+  // share_vinyls / share_comics) et vue publique `public_games`.
+  // Idempotent : CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+  {
+    name: 'video_games.table',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS video_games (
+         id            BIGSERIAL PRIMARY KEY,
+         user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         -- Chaîne d'accès locale (/uploads/games/xxx.ext) ou URL distante (http...)
+         cover_url     TEXT,
+         title         TEXT        NOT NULL,
+         platform      TEXT,
+         developer     TEXT,
+         publisher     TEXT,
+         release_year  INTEGER,
+         genre         TEXT,
+         -- « Format » / « Collection » (menus déroulants du formulaire jeu) :
+         -- clés normalisées INDÉPENDANTES de la langue — l'affichage est
+         -- traduit côté frontend. Nullable : menu vide = NULL.
+         format        VARCHAR(50),
+         collection    VARCHAR(50),
+         -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+         status        VARCHAR(50),
+         condition     VARCHAR(50),
+         -- Classification PEGI (3, 7, 12, 16, 18 ; null = non classé)
+         pegi          INTEGER,
+         -- Provenance de la fiche (manuel / steam / igdb…) + identifiants
+         -- externes (Steam AppID, IGDB id, identifiant générique)
+         source        VARCHAR(50),
+         external_id   TEXT,
+         steam_appid   BIGINT,
+         igdb_id       BIGINT,
+         notes         TEXT,
+         -- Date d'ajout du jeu à la collection (défaut = jour de la création)
+         added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+         created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+         updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+       );`,
+      'CREATE INDEX IF NOT EXISTS idx_video_games_user_id ON video_games(user_id);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_title ON video_games(title);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_platform ON video_games(platform);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_developer ON video_games(developer);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_publisher ON video_games(publisher);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_release_year ON video_games(release_year);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_genre ON video_games(genre);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_format ON video_games(format);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_collection ON video_games(collection);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_status ON video_games(status);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_condition ON video_games(condition);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_pegi ON video_games(pegi);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_source ON video_games(source);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_external_id ON video_games(external_id) WHERE external_id IS NOT NULL;',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_steam_appid ON video_games(steam_appid) WHERE steam_appid IS NOT NULL;',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_igdb_id ON video_games(igdb_id) WHERE igdb_id IS NOT NULL;',
+      // Trigger updated_at : la fonction set_updated_at() est posée par
+      // database/init.sql sur les volumes neufs ; sur les volumes rattrapés
+      // par migration, le bloc DO ci-dessous la crée si elle manque.
+      // (PostgreSQL ne connaît PAS « CREATE FUNCTION IF NOT EXISTS » : cette
+      // syntaxe invalide faisait échouer TOUTE la migration avec « syntax
+      // error at or near "NOT" », rollbackant la création de la table — d'où
+      // « relation "video_games" does not exist ». Le bloc DO ne crée la
+      // fonction QUE si elle n'existe pas encore, sans échouer non plus sur
+      // une propriété d'un autre rôle.)
+      `DO $migrate$
+       BEGIN
+         IF NOT EXISTS (
+           SELECT 1 FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND p.proname = 'set_updated_at'
+         ) THEN
+           CREATE FUNCTION set_updated_at() RETURNS TRIGGER AS $fn$
+           BEGIN
+             NEW.updated_at = now();
+             RETURN NEW;
+           END;
+           $fn$ LANGUAGE plpgsql;
+         END IF;
+       END $migrate$;`,
+      'DROP TRIGGER IF EXISTS trg_video_games_updated_at ON video_games;',
+      'CREATE TRIGGER trg_video_games_updated_at BEFORE UPDATE ON video_games FOR EACH ROW EXECUTE FUNCTION set_updated_at();',
+      // Partage granulaire de la visibilité publique (jeux vidéo) — même
+      // pattern que share_vinyls / share_comics (défaut TRUE : aucun
+      // changement d'ergonomie pour les comptes existants).
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS share_video_games BOOLEAN NOT NULL DEFAULT TRUE;',
+      // VUE : jeux vidéo des collections publiques (lecture seule) — même
+      // pattern que public_vinyls / public_comics.
+      `CREATE OR REPLACE VIEW public_games AS
+       SELECT g.*, u.first_name, u.last_name
+       FROM video_games g
+       JOIN users u ON u.id = g.user_id
+       WHERE u.is_public = TRUE AND u.share_video_games = TRUE;`,
+    ],
+  },
+  // CODE-BARRES (EAN/UPC) des JEUX PHYSIQUES — colonne `video_games.barcode`
+  // (recherche / import par code-barres, cf. controllers/gameSearchController.js
+  // et routes /api/games/search/barcode/:code). Même pattern que
+  // vinyls.barcode : chaîne de chiffres (8 à 14), nullable, indexée pour la
+  // déduplication des scans. Idempotent : ADD COLUMN IF NOT EXISTS.
+  {
+    name: 'video_games.barcode',
+    statements: [
+      'ALTER TABLE video_games ADD COLUMN IF NOT EXISTS barcode VARCHAR(20);',
+      'CREATE INDEX IF NOT EXISTS idx_video_games_barcode ON video_games(barcode) WHERE barcode IS NOT NULL;',
+    ],
+  },
+  // BIBLIOTHÈQUE LIVRES & MAGAZINES — table `books_magazines` (module CRUD
+  // /api/books-magazines, même pattern que vinyls/comics/video_games) : une
+  // ligne par livre OU numéro de magazine, distingués par `entry_type`
+  // ('book' | 'magazine'). Couvertures stockées LOCALEMENT dans
+  // <uploads>/books/ (téléchargement des URL distantes inclus, conversion
+  // WebP). Convention du registre dashboard (MEDIA_SOURCES) :
+  //   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  //   title      TEXT NOT NULL,
+  //   added_date DATE NOT NULL DEFAULT CURRENT_DATE  (date d'ajout métier),
+  //   author_or_publisher = champ « Nom » de la tuile du dashboard.
+  // + flag de partage public `users.share_books` (même pattern que
+  // share_vinyls / share_comics / share_video_games) et vue publique
+  // `public_books_magazines`.
+  // Idempotent : CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+  {
+    name: 'books_magazines.table',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS books_magazines (
+         id            BIGSERIAL PRIMARY KEY,
+         user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         -- Chaîne d'accès locale (/uploads/books/xxx.ext) ou URL distante (http...)
+         cover_url     TEXT,
+         -- Type d'entrée : 'book' (livre) ou 'magazine' (numéro de magazine)
+         entry_type    VARCHAR(20) NOT NULL DEFAULT 'book'
+                        CHECK (entry_type IN ('book', 'magazine')),
+         title         TEXT        NOT NULL,
+         -- Nom de la série (livre) OU nom du magazine (ex. « Sciences et Vie »)
+         series_or_magazine TEXT,
+         -- Numéro du magazine (ex. « 4 », « HS 12 ») — null pour un livre
+         issue_number  TEXT,
+         -- Périodicité du magazine (Mensuel, Bimensuel, Trimestriel…) — null
+         -- pour un livre
+         periodicity   TEXT,
+         -- Date de parution complète (AAAA-MM-JJ) ou null
+         publication_date DATE,
+         -- Année de parution seule (menu déroulant du formulaire) ou null
+         release_year  INTEGER,
+         -- Auteur (livre) OU éditeur (magazine)
+         author_or_publisher TEXT,
+         -- ISBN (livre) OU ISSN (magazine) — unique par utilisateur
+         isbn_issn     VARCHAR(20),
+         genre         TEXT,
+         -- « Format » / « Collection » (menus déroulants du formulaire) :
+         -- clés normalisées INDÉPENDANTES de la langue — l'affichage est
+         -- traduit côté frontend. Nullable : menu vide = NULL.
+         format        VARCHAR(50),
+         collection    VARCHAR(50),
+         -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+         status        VARCHAR(50),
+         condition     VARCHAR(50),
+         notes         TEXT,
+         -- Date d'ajout du livre/magazine à la collection (défaut = jour de
+         -- la création)
+         added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+         created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+         updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+       );`,
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_user_id ON books_magazines(user_id);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_entry_type ON books_magazines(entry_type);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_title ON books_magazines(title);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_series ON books_magazines(series_or_magazine);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_author ON books_magazines(author_or_publisher);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_genre ON books_magazines(genre);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_format ON books_magazines(format);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_collection ON books_magazines(collection);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_status ON books_magazines(status);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_condition ON books_magazines(condition);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_release_year ON books_magazines(release_year);',
+      'CREATE INDEX IF NOT EXISTS idx_books_magazines_publication_date ON books_magazines(publication_date);',
+      // ISBN/ISSN unique par utilisateur (plusieurs NULL tolérés) : un même
+      // livre/magazine ne peut pas être ajouté deux fois dans la même
+      // collection, mais deux utilisateurs peuvent posséder le même titre.
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_books_magazines_isbn_issn ON books_magazines(user_id, isbn_issn) WHERE isbn_issn IS NOT NULL;',
+      // Trigger updated_at : la fonction set_updated_at() est posée par
+      // database/init.sql sur les volumes neufs ; sur les volumes rattrapés
+      // par migration, le bloc DO ci-dessous la crée si elle manque.
+      `DO $migrate$
+       BEGIN
+         IF NOT EXISTS (
+           SELECT 1 FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND p.proname = 'set_updated_at'
+         ) THEN
+           CREATE FUNCTION set_updated_at() RETURNS TRIGGER AS $fn$
+           BEGIN
+             NEW.updated_at = now();
+             RETURN NEW;
+           END;
+           $fn$ LANGUAGE plpgsql;
+         END IF;
+       END $migrate$;`,
+      'DROP TRIGGER IF EXISTS trg_books_magazines_updated_at ON books_magazines;',
+      'CREATE TRIGGER trg_books_magazines_updated_at BEFORE UPDATE ON books_magazines FOR EACH ROW EXECUTE FUNCTION set_updated_at();',
+      // Partage granulaire de la visibilité publique (livres & magazines) —
+      // même pattern que share_vinyls / share_comics / share_video_games
+      // (défaut TRUE : aucun changement d'ergonomie pour les comptes
+      // existants).
+      'ALTER TABLE users ADD COLUMN IF NOT EXISTS share_books BOOLEAN NOT NULL DEFAULT TRUE;',
+      // VUE : livres & magazines des collections publiques (lecture seule) —
+      // même pattern que public_vinyls / public_comics / public_games.
+      `CREATE OR REPLACE VIEW public_books_magazines AS
+       SELECT b.*, u.first_name, u.last_name
+       FROM books_magazines b
+       JOIN users u ON u.id = b.user_id
+       WHERE u.is_public = TRUE AND u.share_books = TRUE;`,
+    ],
+  },
+   // BIBLIOTHÈQUE JEUX DE RÔLE / PLATEAUX — table `tabletop_games` (module
+   // CRUD /api/tabletop, même pattern que vinyls/comics/video_games/
+   // books_magazines) : une ligne par jeu de plateau OU jeu de rôle,
+   // distingués par `entry_type` ('boardgame' | 'rpg'). Couvertures stockées
+   // LOCALEMENT dans <uploads>/tabletop/ (téléchargement des URL distantes
+   // inclus, conversion WebP). Convention du registre dashboard
+   // (MEDIA_SOURCES) :
+   //   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   //   title      TEXT NOT NULL,
+   //   added_date DATE NOT NULL DEFAULT CURRENT_DATE  (date d'ajout métier),
+   //   publisher  = champ « Nom » de la tuile du dashboard.
+   // + flag de partage public `users.share_tabletop` (même pattern que
+   // share_vinyls / share_comics / share_video_games / share_books) et vue
+   // publique `public_tabletop_games`.
+   // Idempotent : CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+   {
+     name: 'tabletop_games.table',
+     statements: [
+       `CREATE TABLE IF NOT EXISTS tabletop_games (
+          id            BIGSERIAL PRIMARY KEY,
+          user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          -- Chaîne d'accès locale (/uploads/tabletop/xxx.ext) ou URL distante (http...)
+          cover_url     TEXT,
+          -- Type d'entrée : 'boardgame' (jeu de plateau) ou 'rpg' (jeu de rôle)
+          entry_type    VARCHAR(20) NOT NULL DEFAULT 'boardgame'
+                         CHECK (entry_type IN ('boardgame', 'rpg')),
+          title         TEXT        NOT NULL,
+          -- Système JDR / univers (rpg) OU auteur / designer (boardgame)
+          system_or_designer TEXT,
+          publisher     TEXT,
+          -- Année de sortie seule (menu déroulant du formulaire) ou null
+          release_year  INTEGER,
+          -- Contraintes de jeu : joueurs min/max, durée de partie (minutes),
+          -- âge minimum (null = non renseigné)
+          players_min   INTEGER,
+          players_max   INTEGER,
+          playtime_minutes INTEGER,
+          min_age       INTEGER,
+          -- Genre (rpg) OU mécanique (boardgame)
+          genre_mechanic TEXT,
+          -- « Format » / « Collection » (menus déroulants du formulaire) :
+          -- clés normalisées INDÉPENDANTES de la langue — l'affichage est
+          -- traduit côté frontend. Nullable : menu vide = NULL.
+          format        VARCHAR(50),
+          collection    VARCHAR(50),
+          -- « Statut » (Possédé / En cours / Souhaité…) et « État » du support
+          status        VARCHAR(50),
+          condition     VARCHAR(50),
+          -- Provenance de la fiche (manuel / bgg…) + identifiant externe
+          -- générique (ex. id BoardGameGeek)
+          source        VARCHAR(50),
+          external_id   TEXT,
+          notes         TEXT,
+          -- Date d'ajout du jeu à la collection (défaut = jour de la création)
+          added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+          updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        );`,
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_user_id ON tabletop_games(user_id);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_entry_type ON tabletop_games(entry_type);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_title ON tabletop_games(title);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_system ON tabletop_games(system_or_designer);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_publisher ON tabletop_games(publisher);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_genre ON tabletop_games(genre_mechanic);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_format ON tabletop_games(format);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_collection ON tabletop_games(collection);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_status ON tabletop_games(status);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_condition ON tabletop_games(condition);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_release_year ON tabletop_games(release_year);',
+       'CREATE INDEX IF NOT EXISTS idx_tabletop_games_external_id ON tabletop_games(external_id) WHERE external_id IS NOT NULL;',
+       // Trigger updated_at : la fonction set_updated_at() est posée par
+       // database/init.sql sur les volumes neufs ; sur les volumes rattrapés
+       // par migration, le bloc DO ci-dessous la crée si elle manque.
+       `DO $migrate$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = 'set_updated_at'
+          ) THEN
+            CREATE FUNCTION set_updated_at() RETURNS TRIGGER AS $fn$
+            BEGIN
+              NEW.updated_at = now();
+              RETURN NEW;
+            END;
+            $fn$ LANGUAGE plpgsql;
+          END IF;
+        END $migrate$;`,
+       'DROP TRIGGER IF EXISTS trg_tabletop_games_updated_at ON tabletop_games;',
+       'CREATE TRIGGER trg_tabletop_games_updated_at BEFORE UPDATE ON tabletop_games FOR EACH ROW EXECUTE FUNCTION set_updated_at();',
+       // Partage granulaire de la visibilité publique (jeux de rôle /
+       // plateaux) — même pattern que share_vinyls / share_comics /
+       // share_video_games / share_books (défaut TRUE : aucun changement
+       // d'ergonomie pour les comptes existants).
+       'ALTER TABLE users ADD COLUMN IF NOT EXISTS share_tabletop BOOLEAN NOT NULL DEFAULT TRUE;',
+       // VUE : jeux de rôle / plateaux des collections publiques (lecture
+       // seule) — même pattern que public_vinyls / public_comics /
+       // public_games / public_books_magazines.
+       `CREATE OR REPLACE VIEW public_tabletop_games AS
+        SELECT t.*, u.first_name, u.last_name
+        FROM tabletop_games t
+        JOIN users u ON u.id = t.user_id
+        WHERE u.is_public = TRUE AND u.share_tabletop = TRUE;`,
+     ],
+   },
+    // BIBLIOTHÈQUE FILMS & SÉRIES — table `movies_series` (module CRUD
+    // /api/movies, même pattern que vinyls/comics/video_games/books_magazines/
+    // tabletop_games) : une ligne par film OU série, distingués par
+    // `entry_type` ('movie' | 'series'). Couvertures stockées LOCALEMENT dans
+    // <uploads>/movies/ (téléchargement des URL distantes inclus, conversion
+    // WebP). Convention du registre dashboard (MEDIA_SOURCES) :
+    //   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    //   title      TEXT NOT NULL,
+    //   added_date DATE NOT NULL DEFAULT CURRENT_DATE  (date d'ajout métier),
+    //   director_or_creator = champ « Nom » de la tuile du dashboard.
+    // + flag de partage public `users.share_movies` (même pattern que
+    // share_vinyls / share_comics / share_video_games / share_books /
+    // share_tabletop) et vue publique `public_movies_series`.
+    // Idempotent : CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+    {
+      name: 'movies_series.table',
+      statements: [
+        `CREATE TABLE IF NOT EXISTS movies_series (
+           id            BIGSERIAL PRIMARY KEY,
+           user_id       BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+           -- Chaîne d'accès locale (/uploads/movies/xxx.ext) ou URL distante (http...)
+           cover_url     TEXT,
+           -- Type d'entrée : 'movie' (film) ou 'series' (série TV)
+           entry_type    VARCHAR(20) NOT NULL DEFAULT 'movie'
+                          CHECK (entry_type IN ('movie', 'series')),
+           title         TEXT        NOT NULL,
+           -- Titre original (langue d'origine de l'œuvre)
+           original_title TEXT,
+           -- Réalisateur (film) OU créateur / showrunner (série)
+           director_or_creator TEXT,
+           -- Année de sortie seule (menu déroulant du formulaire) ou null
+           release_year  INTEGER,
+           -- Durée (minutes) : film = durée totale ; série = durée moyenne d'un épisode
+           runtime_minutes INTEGER,
+           -- Nombre de saisons (série uniquement) — null pour un film
+           seasons_count INTEGER,
+           genre         TEXT,
+           -- « Format » / « Collection » (menus déroulants du formulaire) :
+           -- clés normalisées INDÉPENDANTES de la langue — l'affichage est
+           -- traduit côté frontend. Nullable : menu vide = NULL.
+           format        VARCHAR(50),
+           collection    VARCHAR(50),
+           -- « Statut » (À voir / En cours / Vu / Terminé / Wishlist…) et
+           -- « État » du support
+           status        VARCHAR(50),
+           condition     VARCHAR(50),
+           -- Identifiants externes des catalogues de référence (recherche /
+           -- pré-remplissage) : IMDB, TMDB, TVmaze
+           imdb_id       TEXT,
+           tmdb_id       TEXT,
+           tvmaze_id     TEXT,
+           -- Provenance de la fiche (manuel / imdb / tmdb…) + identifiant
+           -- externe générique
+           source        VARCHAR(50),
+           external_id   TEXT,
+           notes         TEXT,
+           -- Date d'ajout du film / de la série à la collection (défaut = jour
+           -- de la création)
+           added_date    DATE        NOT NULL DEFAULT CURRENT_DATE,
+           created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+           updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+         );`,
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_user_id ON movies_series(user_id);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_entry_type ON movies_series(entry_type);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_title ON movies_series(title);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_director ON movies_series(director_or_creator);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_genre ON movies_series(genre);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_format ON movies_series(format);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_collection ON movies_series(collection);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_status ON movies_series(status);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_condition ON movies_series(condition);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_release_year ON movies_series(release_year);',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_imdb_id ON movies_series(imdb_id) WHERE imdb_id IS NOT NULL;',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_tmdb_id ON movies_series(tmdb_id) WHERE tmdb_id IS NOT NULL;',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_tvmaze_id ON movies_series(tvmaze_id) WHERE tvmaze_id IS NOT NULL;',
+        'CREATE INDEX IF NOT EXISTS idx_movies_series_external_id ON movies_series(external_id) WHERE external_id IS NOT NULL;',
+        // Trigger updated_at : la fonction set_updated_at() est posée par
+        // database/init.sql sur les volumes neufs ; sur les volumes rattrapés
+        // par migration, le bloc DO ci-dessous la crée si elle manque.
+        `DO $migrate$
+         BEGIN
+           IF NOT EXISTS (
+             SELECT 1 FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = 'public' AND p.proname = 'set_updated_at'
+           ) THEN
+             CREATE FUNCTION set_updated_at() RETURNS TRIGGER AS $fn$
+             BEGIN
+               NEW.updated_at = now();
+               RETURN NEW;
+             END;
+             $fn$ LANGUAGE plpgsql;
+           END IF;
+         END $migrate$;`,
+        'DROP TRIGGER IF EXISTS trg_movies_series_updated_at ON movies_series;',
+        'CREATE TRIGGER trg_movies_series_updated_at BEFORE UPDATE ON movies_series FOR EACH ROW EXECUTE FUNCTION set_updated_at();',
+        // Partage granulaire de la visibilité publique (films & séries) — même
+        // pattern que share_vinyls / share_comics / share_video_games /
+        // share_books / share_tabletop (défaut TRUE : aucun changement
+        // d'ergonomie pour les comptes existants).
+        'ALTER TABLE users ADD COLUMN IF NOT EXISTS share_movies BOOLEAN NOT NULL DEFAULT TRUE;',
+        // VUE : films & séries des collections publiques (lecture seule) —
+        // même pattern que public_vinyls / public_comics / public_games /
+        // public_books_magazines / public_tabletop_games.
+        `CREATE OR REPLACE VIEW public_movies_series AS
+         SELECT m.*, u.first_name, u.last_name
+         FROM movies_series m
+         JOIN users u ON u.id = m.user_id
+         WHERE u.is_public = TRUE AND u.share_movies = TRUE;`,
+      ],
+    },
+     // BIBLIOTHÈQUE FILMS & SÉRIES — REGROUPEMENT PARENT / ENFANT (module
+     // /api/movies) : même hiérarchie que disques-sous-artiste (vinyls.artist)
+     // et tomes-sous-série BD (comics.series), mais par NOM de DOSSIER PARENT
+     // (pas d'entité séparée — la clé de regroupement est portée directement
+     // sur movies_series.parent_name) :
+     //   - is_suite    : films « Suite… » OUI/NON (NON = film autonome, pas de
+     //                   dossier parent ; OUI = enfant du dossier parent_name).
+     //                   Les SÉRIES sont regroupées AUTOMATIQUEMENT (pas de
+     //                   drapeau — le frontend les regroupe toujours par
+     //                   parent_name).
+     //   - parent_name : nom du DOSSIER PARENT (clé de regroupement niveau 1).
+     //   - parent_image: image / logo du DOSSIER PARENT (upload manuel
+     //                   « parentImage » ou auto-import TMDb pour les séries ;
+     //                   NULL -> repli propre img/no_group.jpg côté affichage).
+     // Idempotent : ADD COLUMN IF NOT EXISTS.
+     {
+       name: 'movies_series.grouping',
+       statements: [
+         // « Suite… » (films) : OUI -> le film est un ENFANT d'un dossier parent.
+         'ALTER TABLE movies_series ADD COLUMN IF NOT EXISTS is_suite BOOLEAN NOT NULL DEFAULT FALSE;',
+         // Nom du DOSSIER PARENT (clé de regroupement niveau 1 de la collection).
+         'ALTER TABLE movies_series ADD COLUMN IF NOT EXISTS parent_name TEXT;',
+         // Image / logo du DOSSIER PARENT (repli propre img/no_group.jpg à
+         // l'affichage quand NULL — même pattern que artist_image / series_image).
+         'ALTER TABLE movies_series ADD COLUMN IF NOT EXISTS parent_image TEXT;',
+         'CREATE INDEX IF NOT EXISTS idx_movies_series_parent_name ON movies_series(parent_name) WHERE parent_name IS NOT NULL;',
+        ],
+      },
+      // BIBLIOTHÈQUE FILMS & SÉRIES — NOMBRE D'ÉPISODES (séries) : colonne
+      // `episodes_count` (entier positif, nullable — null pour un film ou si
+      // jamais renseigné). Sert au compteur DIFFÉRENCIÉ de la tuile du dossier
+      // parent « Mes Films / Séries » : un dossier contenant une série affiche
+      // « X Episodes » (nombre d'épisodes), un dossier de films « X Films ».
+      // Idempotent : ADD COLUMN IF NOT EXISTS.
+      {
+        name: 'movies_series.episodes_count',
+        statements: [
+          'ALTER TABLE movies_series ADD COLUMN IF NOT EXISTS episodes_count INTEGER;',
+        ],
+      },
+     // LIVRES & MAGAZINES (books_magazines) : même hiérarchie que films-sous-
+     // dossier, disques-sous-artiste et tomes-sous-série BD, mais par NOM de
+     // DOSSIER PARENT porté directement sur books_magazines.parent_name (pas
+     // d'entité séparée — la clé de regroupement est portée directement sur
+     // la ligne) :
+     //   - is_suite    : livres « Suite… » OUI/NON (NON = livre autonome, pas
+     //                   de dossier parent ; OUI = enfant du dossier
+     //                   parent_name). Les MAGAZINES sont regroupés
+     //                   AUTOMATIQUEMENT sous leur magazine (pas de drapeau —
+     //                   le frontend les regroupe toujours par parent_name).
+     //   - parent_name : nom du DOSSIER PARENT (clé de regroupement niveau 1)
+     //                   — pour un magazine : nom du magazine (ex. « Sciences
+     //                   et Vie »), repli sur le titre si vide.
+     //   - parent_image: image / logo du DOSSIER PARENT (upload manuel
+     //                   « parentImage » ou auto-import Internet Archive /
+     //                   Open Library pour les magazines ; NULL -> repli
+     //                   propre img/no_title.jpg côté affichage).
+     // Idempotent : ADD COLUMN IF NOT EXISTS.
+     {
+       name: 'books_magazines.grouping',
+       statements: [
+         // « Suite… » (livres) : OUI -> le livre est un ENFANT d'un dossier parent.
+         'ALTER TABLE books_magazines ADD COLUMN IF NOT EXISTS is_suite BOOLEAN NOT NULL DEFAULT FALSE;',
+         // Nom du DOSSIER PARENT (clé de regroupement niveau 1 de la collection).
+         'ALTER TABLE books_magazines ADD COLUMN IF NOT EXISTS parent_name TEXT;',
+         // Image / logo du DOSSIER PARENT (repli propre img/no_title.jpg à
+         // l'affichage quand NULL — même pattern que artist_image / series_image).
+         'ALTER TABLE books_magazines ADD COLUMN IF NOT EXISTS parent_image TEXT;',
+         'CREATE INDEX IF NOT EXISTS idx_books_magazines_parent_name ON books_magazines(parent_name) WHERE parent_name IS NOT NULL;',
+       ],
+     },
+     // JEUX DE RÔLE / PLATEAUX (tabletop_games) : même hiérarchie que
+     // films-sous-dossier, disques-sous-artiste et tomes-sous-série BD, mais
+     // par NOM de DOSSIER PARENT porté directement sur
+     // tabletop_games.parent_name (pas d'entité séparée — la clé de
+     // regroupement est portée directement sur la ligne) :
+     //   - is_suite    : « Suite… » OUI/NON (NON = jeu autonome, pas de
+     //                   dossier parent ; OUI = enfant du dossier
+     //                   parent_name).
+     //   - parent_name : nom du DOSSIER PARENT (clé de regroupement niveau 1).
+     //   - parent_image: image / logo du DOSSIER PARENT (upload manuel
+     //                   « parentImage » ; NULL -> repli propre
+     //                   img/no_jdr.jpg côté affichage).
+     // Idempotent : ADD COLUMN IF NOT EXISTS.
+     {
+       name: 'tabletop_games.grouping',
+       statements: [
+         // « Suite… » (JDR / plateaux) : OUI -> le jeu est un ENFANT d'un dossier parent.
+         'ALTER TABLE tabletop_games ADD COLUMN IF NOT EXISTS is_suite BOOLEAN NOT NULL DEFAULT FALSE;',
+         // Nom du DOSSIER PARENT (clé de regroupement niveau 1 de la collection).
+         'ALTER TABLE tabletop_games ADD COLUMN IF NOT EXISTS parent_name TEXT;',
+         // Image / logo du DOSSIER PARENT (repli propre img/no_jdr.jpg à
+         // l'affichage quand NULL — même pattern que artist_image / series_image).
+         'ALTER TABLE tabletop_games ADD COLUMN IF NOT EXISTS parent_image TEXT;',
+         'CREATE INDEX IF NOT EXISTS idx_tabletop_games_parent_name ON tabletop_games(parent_name) WHERE parent_name IS NOT NULL;',
+       ],
+     },
+     // JEUX VIDÉO (video_games) : même hiérarchie que films-sous-dossier,
+     // disques-sous-artiste et tomes-sous-série BD, mais par NOM de DOSSIER
+     // PARENT porté directement sur video_games.parent_name (pas d'entité
+     // séparée — la clé de regroupement est portée directement sur la ligne) :
+     //   - is_suite    : « Suite… » OUI/NON (NON = jeu autonome, pas de
+     //                   dossier parent ; OUI = enfant du dossier
+     //                   parent_name).
+     //   - parent_name : nom du DOSSIER PARENT (clé de regroupement niveau 1).
+     //   - parent_image: image / logo du DOSSIER PARENT (upload manuel
+     //                   « parentImage » ; NULL -> repli propre
+     //                   img/no_jv.jpg côté affichage).
+     // Idempotent : ADD COLUMN IF NOT EXISTS.
+     {
+       name: 'video_games.grouping',
+       statements: [
+         // « Suite… » (jeux vidéo) : OUI -> le jeu est un ENFANT d'un dossier parent.
+         'ALTER TABLE video_games ADD COLUMN IF NOT EXISTS is_suite BOOLEAN NOT NULL DEFAULT FALSE;',
+         // Nom du DOSSIER PARENT (clé de regroupement niveau 1 de la collection).
+         'ALTER TABLE video_games ADD COLUMN IF NOT EXISTS parent_name TEXT;',
+         // Image / logo du DOSSIER PARENT (repli propre img/no_jv.jpg à
+         // l'affichage quand NULL — même pattern que artist_image / series_image).
+         'ALTER TABLE video_games ADD COLUMN IF NOT EXISTS parent_image TEXT;',
+         'CREATE INDEX IF NOT EXISTS idx_video_games_parent_name ON video_games(parent_name) WHERE parent_name IS NOT NULL;',
+       ],
+     },
 ];
 
 /**

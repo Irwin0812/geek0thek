@@ -5,7 +5,7 @@
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import QRCode from 'qrcode'
 import { api } from '../services/api.js'
@@ -74,6 +74,17 @@ export default function Profile() {
   // « Annuler ») : re-synchronisé à chaque chargement et à chaque
   // enregistrement réussi.
   const initialSnapshot = useRef(null)
+  // Référence directe sur le champ « Mot de passe actuel » : permet de le
+  // vider au DOM (et non seulement dans l'état React) pour contrer
+  // l'auto-remplissage navigateur / gestionnaire de mots de passe.
+  const currentPasswordInput = useRef(null)
+
+  // Vide le champ « Mot de passe actuel » : état React + valeur DOM réelle.
+  // Ne lui assigne JAMAIS une valeur issue d'un autre champ ou du backend.
+  const clearCurrentPassword = useCallback(() => {
+    setForm((f) => (f.currentPassword === '' ? f : { ...f, currentPassword: '' }))
+    if (currentPasswordInput.current) currentPasswordInput.current.value = ''
+  }, [])
 
   useEffect(() => {
     api.users
@@ -96,6 +107,9 @@ export default function Profile() {
         }
         const initialAvatar = { url: user.avatarUrl || null }
         setForm(initialForm)
+        // À l'ouverture de la page : le champ « Mot de passe actuel » est
+        // TOUJOURS vide (état + DOM), jamais pré-rempli par le navigateur.
+        clearCurrentPassword()
         setAvatar(initialAvatar)
         // État 2FA (users.totp_enabled) : référentiel de la section « Sécurité ».
         setTotpEnabled(Boolean(user.totpEnabled))
@@ -238,6 +252,8 @@ export default function Profile() {
       setForm({ ...snapshot.form })
       setAvatar(snapshot.avatarValue)
     }
+    // « Annuler » : le champ « Mot de passe actuel » revient à vide.
+    clearCurrentPassword()
     if (avatarFile) {
       revokePreviewUrl(avatarFile.url)
       setAvatarFile(null)
@@ -404,6 +420,8 @@ export default function Profile() {
         }
         return { ...f, currentPassword: '', newPassword: '', confirmPassword: '' }
       })
+      // Après sauvegarde : le champ « Mot de passe actuel » est vidé (état + DOM).
+      clearCurrentPassword()
       flash(hadAvatarFile ? t('profile.toastUpdatedAvatar') : t('profile.toastUpdated'))
     } catch (err) {
       setError(err.message)
@@ -570,12 +588,12 @@ export default function Profile() {
 
         <h2 className="font-bold text-white pt-2">{t('profile.password')}</h2>
         <div className="grid sm:grid-cols-2 gap-4">
-          <div className="sm:col-span-2 text-xs text-slate-400 -mt-2">{t('profile.keepPassword')}</div>
           <Field label={t('profile.currentPassword')}>
             <PasswordInput
+              inputRef={currentPasswordInput}
               value={form.currentPassword}
               onChange={set('currentPassword')}
-              autoComplete="current-password"
+              autoComplete="off"
               placeholder={t('profile.currentPasswordPlaceholder')}
             />
           </Field>
@@ -602,7 +620,6 @@ export default function Profile() {
 
         {/* --- 2FA (Google Authenticator / TOTP) — optionnelle --- */}
         <h2 className="font-bold text-white pt-2">{t('profile.totpTitle')}</h2>
-        <p className="text-xs text-slate-400 -mt-2">{t('profile.totpSubtitle')}</p>
 
         {totpError && (
           <p className="text-sm text-rose-600 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">

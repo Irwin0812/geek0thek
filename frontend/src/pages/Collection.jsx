@@ -118,6 +118,15 @@ function CollectionView() {
     [groups, letter]
   )
 
+  // « Vignettes » (OPTIONS D'AFFICHAGE → TYPE D'IMAGE) : sélectionnable UNIQUEMENT
+  // si la bibliothèque contient au moins un dossier parent / regroupement NON
+  // VIDE (artiste avec ≥ 1 disque) — sinon l'option est grisée/désactivée et
+  // repliée proprement sur « Principal » (cf. ViewToolbar).
+  const hasParentGroups = useMemo(
+    () => groups.some((g) => Array.isArray(g.items) && g.items.length > 0),
+    [groups]
+  )
+
   const remove = async (vinyl) => {
     try {
       await api.vinyls.remove(vinyl.id)
@@ -223,8 +232,10 @@ function CollectionView() {
       view: cardView,
       showTitle: settings.showTitle,
       showYear: settings.showYear,
+      showBadges: settings.showBadges,
+      imageType: settings.imageType,
     }),
-    [cardView, settings.showTitle, settings.showYear]
+    [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
   )
   const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
   // Nom AFFICHÉ du groupe niveau 2 : « Divers » si non étiqueté, sinon son nom.
@@ -281,7 +292,11 @@ function CollectionView() {
               le thème Comic Books — cf. CollectionCounter / index.css). */}
           <CollectionCounter type="disks" groups={filteredGroups.length} items={vinyls.length} />
           <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-          <ViewToolbar />
+          {/* dataReady : tant que la première charge n'est pas terminée, le repli
+              « Vignettes → Principal » est suspendu (cf. ViewToolbar) — la
+              préférence sauvegardée n'est jamais écrasée par la liste vide
+              transitoire du chargement initial. */}
+          <ViewToolbar hasParentGroups={hasParentGroups} dataReady={hasLoaded} />
           <button type="button" className="btn-primary !h-12" onClick={() => navigate('/vinyles/nouveau', { state: { from: { path: '/collection', view: viewRef.current } } })}>{t('dashboard.addVinyl')}</button>
         </div>
       </header>
@@ -476,8 +491,12 @@ function CollectionView() {
                 // manuel, repli propre img/no_group.jpg) — image utilisée UNIQUEMENT
                 // sur la tuile du groupe de cette grille « Mes Disques ».
                 artistImage={g.artistImage}
+                // Éléments du dossier (disques) : alimente le collage « Vignettes »
+                // (max 4 jaquettes tirées au hasard, grille 2×2).
+                children={g.items}
                 variant="vinyl"
                 view={cardView}
+                imageType={settings.imageType}
                 showTitle={settings.showTitle}
                 isUnlabeled={g.isUnlabeled}
                 onClick={() => setOpenGroup(g.key)}

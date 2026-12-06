@@ -21,6 +21,7 @@
 import { useTranslation } from 'react-i18next'
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 import { toColorList, colorDot, colorLabel } from '../services/discColors.jsx'
+import CoverImage from './CoverImage.jsx'
 
 /** Formate une date (ISO « AAAA-MM-JJ » de comics.added_date ou ISO8601) en jj/mm/aaaa. */
 function addDateFr(value) {
@@ -35,6 +36,10 @@ export default function ItemDetailModal({ type, item, onClose, onEdit }) {
   if (!item) return null
 
   const isVinyl = type === 'vinyl'
+  const isGame = type === 'game'
+  const isBook = type === 'book'
+  const isTabletop = type === 'tabletop'
+  const isMovie = type === 'movie'
   // Résolution centralisée (services/imageUrl.js) : chemin local relatif
   // (jamais de hôte codé en dur) + URL distante via proxy même origine
   // (anti Mixed Content / CORS).
@@ -97,7 +102,95 @@ export default function ItemDetailModal({ type, item, onClose, onEdit }) {
         ) : null],
         [t('collection.fieldAddedDate'), item.addedDate ? addDateFr(item.addedDate) : null],
       ]
-    : [
+    : isGame
+      ? [
+          // Fiche jeu vidéo : plateforme, développeur, éditeur, année (nombre
+          // direct dans le DTO), genre, format, collection, statut, PEGI,
+          // source d'import et date d'ajout.
+          [t('gameForm.platformField'), item.platform],
+          [t('gameForm.developerField'), item.developer],
+          [t('gameForm.publisherField'), item.publisher],
+          [t('collection.fieldReleaseYear'), item.releaseYear ? String(item.releaseYear) : null],
+          [t('collection.fieldGenre'), item.genre],
+          [t('collection.fieldFormat'), item.format],
+          [t('collection.fieldCollection'), item.collection],
+          [t('gameForm.statusField'), item.status],
+          [t('gameForm.pegiField'), item.pegi ? `PEGI ${item.pegi}` : null],
+          [t('gameForm.sourceField'), item.source],
+          [t('collection.fieldAddedDate'), item.addedDate ? addDateFr(item.addedDate) : null],
+        ]
+      : isBook
+        ? [
+            // Fiche livre / magazine : type, série ou magazine (+ numéro pour
+            // les magazines), auteur/éditeur, année de parution, genre, format,
+            // collection, statut, état, ISBN/ISSN et date d'ajout.
+            [t('bookForm.typeField'), item.entryType === 'magazine' ? t('bookForm.typeMagazine') : t('bookForm.typeBook')],
+            [
+              t('bookForm.seriesOrMagazineField'),
+              item.seriesOrMagazine
+                ? `${item.seriesOrMagazine}${item.issueNumber ? ` · ${t('collection.issueBadge', { number: item.issueNumber })}` : ''}`
+                : null,
+            ],
+            [t('bookForm.authorOrPublisherField'), item.authorOrPublisher],
+            [t('collection.fieldReleaseYear'), item.releaseYear ? String(item.releaseYear) : null],
+            [t('bookForm.publicationDateField'), item.publicationDate ? String(item.publicationDate).slice(0, 10) : null],
+            [t('bookForm.periodicityField'), item.periodicity],
+            [t('collection.fieldGenre'), item.genre],
+            [t('collection.fieldFormat'), item.format],
+            [t('collection.fieldCollection'), item.collection],
+            [t('bookForm.statusField'), item.status],
+            [t('bookForm.conditionField'), item.condition],
+            [t('collection.fieldIsbn'), item.isbnIssn],
+            [t('collection.fieldAddedDate'), item.addedDate ? addDateFr(item.addedDate) : null],
+          ]
+        : isTabletop
+          ? [
+              // Fiche jeu de rôle / plateau : type d'entrée, système JDR ou
+              // designer, éditeur, année, joueurs (min–max), durée, âge mini,
+              // genre/mécanique, format, collection, statut, état, source
+              // d'import (BGG / The BGDB) et date d'ajout.
+              [t('tabletopForm.typeField'), item.entryType === 'rpg' ? t('tabletopForm.typeRpg') : t('tabletopForm.typeBoardgame')],
+              [t('tabletopForm.systemOrDesignerField'), item.systemOrDesigner],
+              [t('tabletopForm.publisherField'), item.publisher],
+              [t('collection.fieldReleaseYear'), item.releaseYear ? String(item.releaseYear) : null],
+              [
+                t('tabletopForm.playersField'),
+                item.playersMin || item.playersMax
+                  ? `${item.playersMin ?? '—'}–${item.playersMax ?? '—'}`
+                  : null,
+              ],
+              [t('tabletopForm.playtimeField'), item.playtimeMinutes ? `${item.playtimeMinutes} min` : null],
+              [t('tabletopForm.minAgeField'), item.minAge ? `${item.minAge}+` : null],
+              [t('tabletopForm.genreMechanicField'), item.genreMechanic],
+              [t('collection.fieldFormat'), item.format],
+              [t('collection.fieldCollection'), item.collection],
+              [t('tabletopForm.statusField'), item.status],
+              [t('tabletopForm.conditionField'), item.condition],
+              [t('tabletopForm.sourceField'), item.source],
+              [t('collection.fieldAddedDate'), item.addedDate ? addDateFr(item.addedDate) : null],
+            ]
+          : isMovie
+            ? [
+                // Fiche film / série : type d'entrée, réalisateur ou créateur,
+                // année de sortie, durée (films) ou saisons (séries), genre,
+                // format, collection, statut, état, source d'import
+                // (TMDb / OMDb / TVmaze) et date d'ajout.
+                [t('movieForm.typeField'), item.entryType === 'series' ? t('movieForm.typeSeries') : t('movieForm.typeMovie')],
+                [t('movieForm.directorOrCreatorField'), item.directorOrCreator],
+                [t('collection.fieldReleaseYear'), item.releaseYear ? String(item.releaseYear) : null],
+                [t('movieForm.runtimeField'), item.runtimeMinutes ? `${item.runtimeMinutes} min` : null],
+                [t('movieForm.seasonsField'), item.entryType === 'series' && item.seasonsCount ? item.seasonsCount : null],
+                [t('movieForm.episodesField'), item.entryType === 'series' && item.episodesCount ? item.episodesCount : null],
+                [t('collection.fieldGenre'), item.genre],
+                [t('collection.fieldFormat'), item.format],
+                [t('collection.fieldCollection'), item.collection],
+                [t('movieForm.statusField'), item.status],
+                [t('movieForm.conditionField'), item.condition],
+                // « TMDb » / « OMDb » / « TVmaze » = noms propres, non traduits.
+                [t('movieForm.sourceField'), item.source],
+                [t('collection.fieldAddedDate'), item.addedDate ? addDateFr(item.addedDate) : null],
+              ]
+            : [
         // Série + tome (« Tome 3 » via collection.volumeBadge, cohérent cartes/liste).
         [t('collection.fieldSeries'), item.series ? `${item.series}${item.tomeNumber ? ` · ${t('collection.volumeBadge', { number: item.tomeNumber })}` : ''}` : null],
         [t('collection.fieldAuthors'), item.authors],
@@ -115,9 +208,25 @@ export default function ItemDetailModal({ type, item, onClose, onEdit }) {
         [t('collection.fieldIsbn'), item.isbn],
       ]
 
-  const subtitle = isVinyl ? item.artist : item.authors
-  const longText = isVinyl ? item.notes || item.tracklist : item.synopsis
-  const longLabel = isVinyl ? (item.tracklist ? t('collection.tracksSection') : t('collection.notesSection')) : t('collection.synopsisSection')
+  const subtitle = isVinyl
+    ? item.artist
+    : isGame
+      ? item.developer
+      : isBook
+        ? item.entryType === 'magazine'
+          ? [item.seriesOrMagazine, item.issueNumber ? t('collection.issueBadge', { number: item.issueNumber }) : null].filter(Boolean).join(' · ')
+          : item.authorOrPublisher || item.seriesOrMagazine
+        : isTabletop
+          ? item.systemOrDesigner || item.publisher
+          : isMovie
+            ? item.directorOrCreator
+            : item.authors
+  const longText = isVinyl ? item.notes || item.tracklist : isBook || isTabletop || isMovie ? item.notes : item.synopsis
+  const longLabel = isVinyl
+    ? (item.tracklist ? t('collection.tracksSection') : t('collection.notesSection'))
+    : isBook || isTabletop || isMovie
+      ? t('collection.notesSection')
+      : t('collection.synopsisSection')
 
   return (
     <div
@@ -135,9 +244,10 @@ export default function ItemDetailModal({ type, item, onClose, onEdit }) {
         {/* En-tête : nomenclature du type d'objet + fermeture (✕, haut à droite) */}
         <div className="flex shrink-0 items-center justify-between gap-4 border-b border-night-600/40 pb-3">
           <h2 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-400/90">
-            {/* Nomenclature officielle : « Détails du Disque » (et
-                « Détails de la bande dessinée » pour les BD). */}
-            {t(isVinyl ? 'collection.detailVinylTitle' : 'collection.detailComicTitle')}
+            {/* Nomenclature officielle : « Détails du Disque » / « Détails de la
+                bande dessinée » / « Détails du jeu vidéo » / « Détails du livre »
+                / « Détails du film / de la série ». */}
+            {t(isVinyl ? 'collection.detailVinylTitle' : isGame ? 'collection.detailGameTitle' : isBook ? 'collection.detailBookTitle' : isTabletop ? 'collection.detailTabletopTitle' : isMovie ? 'collection.detailMovieTitle' : 'collection.detailComicTitle')}
           </h2>
           <button onClick={onClose} className="btn-ghost !p-1.5" aria-label={t('common.close')}>✕</button>
         </div>
@@ -148,28 +258,36 @@ export default function ItemDetailModal({ type, item, onClose, onEdit }) {
               Mobile : carré pleine largeur. Dès `md` : colonne dédiée plus
               large que le texte, ratio maîtrisé (carré pour les jaquettes
               1:1, 3:4 pour les couvertures BD 2:3). */}
+          {/* Les couvertures de livres/magazines, BD et AFFICHES DE FILMS /
+              SÉRIES (format portrait 2:3) : colonne 3:4 + object-contain. */}
           <div
             className={`relative w-full shrink-0 overflow-hidden rounded-xl border border-night-600/70
                         bg-gradient-to-br from-night-800 to-night-950 shadow-lg shadow-black/40
                         aspect-square md:self-center ${
-              isVinyl
+              isVinyl || isGame || isTabletop
                 ? 'md:aspect-square md:w-[46%] lg:w-[42%]'
                 : 'md:aspect-[3/4] md:w-[42%] lg:w-[38%]'
             }`}
           >
+            {/* Placeholder « Aucune image » UNIQUEMENT si aucune image n'existe
+                en base : une image présente (URL valide) ne retombe jamais sur
+                le placeholder — si son chargement échoue, CoverImage se retire
+                proprement (état React, jamais un style inline qui survivrait à
+                un re-rendu). */}
             {cover ? (
-              <img
+              <CoverImage
                 src={cover}
-                alt={t(isVinyl ? 'collection.coverAltVinyl' : 'collection.coverAltComic', { title: item.title, artist: item.artist })}
-                loading="lazy"
-                className={`h-full w-full ${isVinyl ? 'object-cover' : 'object-contain'}`}
-                onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+                alt={t(
+                  isVinyl ? 'collection.coverAltVinyl' : isGame ? 'collection.coverAltGame' : isBook ? 'collection.coverAltBook' : isTabletop ? 'collection.coverAltTabletop' : isMovie ? 'collection.coverAltMovie' : 'collection.coverAltComic',
+                  { title: item.title, artist: item.artist },
+                )}
+                className={`h-full w-full ${isVinyl || isGame || isTabletop ? 'object-cover' : 'object-contain'}`}
               />
             ) : (
               // Placeholder « Aucune image » au format de la colonne.
               <div className="grid h-full w-full place-items-center text-slate-500">
                 <div className="flex flex-col items-center gap-2">
-                  <span className="text-4xl" aria-hidden="true">{isVinyl ? '💿' : '📖'}</span>
+                  <span className="text-4xl" aria-hidden="true">{isVinyl ? '💿' : isGame ? '🎮' : isTabletop ? '🎲' : isMovie ? '🎬' : '📖'}</span>
                   <span className="text-xs">{t('collection.noImage')}</span>
                 </div>
               </div>

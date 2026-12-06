@@ -34,7 +34,10 @@ services:
     #   - "127.0.0.1:5432:5432"
 
   backend:
-    # Image pré-compilée publiée par le workflow GitHub Actions (docker-publish.yml)
+    # Image pré-compilée publiée par GitHub Actions (voir .github/workflows/docker-publish.yml).
+    # Dépôt GHCR PRIVÉ : le serveur doit s'authentifier avant `docker compose pull` :
+    #   echo $CR_PAT | docker login ghcr.io -u Irwin0812 --password-stdin
+    # (CR_PAT = GitHub PAT avec la scope `read:packages`, stocké dans le .env du serveur).
     image: ghcr.io/irwin0812/geek0thek-backend:latest
     container_name: geek0thek-backend
     restart: unless-stopped
@@ -70,10 +73,58 @@ services:
       DISCOGS_TOKEN: ${DISCOGS_TOKEN:-}
       DISCOGS_USER_AGENT: ${DISCOGS_USER_AGENT:-Geek0thek/1.0.0 (contact@example.com)}
       DISCOGS_RATE_LIMIT_PER_MINUTE: ${DISCOGS_RATE_LIMIT_PER_MINUTE:-25}
-      # Indicateur de mise à jour : dépôt GitHub de référence + jeton
-      # OPTIONNEL (sans jeton, l'API publique GitHub est utilisée — 60 req/h
-      # par IP, largement suffisant pour une vérification au chargement).
+      # API Jeux vidéo — recherche / import (module /api/games/search).
+      # Toutes les intégrations sont OPTIONNELLES : sans clé, la source
+      # correspondante est désactivée proprement (message explicite, jamais de
+      # crash). État exposé par GET /api/games/search/status.
+      # RAWG — recherche / détails de jeux vidéo (clé gratuite : https://rawg.io/auth)
+      RAWG_API_KEY: ${RAWG_API_KEY:-}
+      # Steam Web API — recherche / détails + bibliothèque Steam (clé gratuite :
+      # https://steamcommunity.com/dev/apikey). STEAM_ID (optionnel) : identifiant
+      # Steam64 du compte dont on lit la bibliothèque.
+      STEAM_API_KEY: ${STEAM_API_KEY:-}
+      STEAM_ID: ${STEAM_ID:-}
+      # IGDB — via jeton OAuth2 TWITCH (application gratuite :
+      # https://dev.twitch.tv/console/apps, redirect URI http://localhost). Le
+      # jeton (~1 h) est obtenu côté serveur puis mis en cache mémoire jusqu'à
+      # expiration (cf. backend/src/utils/igdbClient.js).
+      TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
+      TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
+      # Open-Source-Games — API publique, aucune clé requise (100 req/min).
+      # Indicateur de mise à jour : dépôt GitHub de référence (celui d'où vient
+      # le code DÉPLOYÉ sur cette instance — Irwin0812/geek0thek) +
+      # jeton OPTIONNEL (sans jeton, l'API publique GitHub est utilisée — 60
+      # req/h par IP, largement suffisant pour une vérification au chargement).
       GITHUB_REPO: ${GITHUB_REPO:-Irwin0812/geek0thek}
+      # API Jeux de rôle / plateaux — recherche / import (module
+      # /api/tabletop/search). Toutes les intégrations sont OPTIONNELLES :
+      # sans clé, la source correspondante est désactivée proprement (message
+      # explicite, jamais de crash). État exposé par
+      # GET /api/tabletop/search/status.
+      # BGG XML API2 — jeux de PLATEAU et de RÔLE (jeton d'application requis :
+      # https://boardgamegeek.com/applications, envoyé en Authorization: Bearer).
+      BGG_API_TOKEN: ${BGG_API_TOKEN:-}
+      BGG_USER_AGENT: ${BGG_USER_AGENT:-Geek0thek/1.0.0 (contact@example.com)}
+      BGG_MIN_INTERVAL_MS: ${BGG_MIN_INTERVAL_MS:-5000}
+      # The BGDB — jeux de société (API JSON PUBLIQUE : lecture gratuite sans
+      # clé, 60 req/min ; le jeton gratuit THEBGDB_API_TOKEN relève les limites
+      # à 90 req/min et est envoyé en Authorization: Bearer bgdb_…).
+      THEBGDB_API_TOKEN: ${THEBGDB_API_TOKEN:-}
+      THEBGDB_USER_AGENT: ${THEBGDB_USER_AGENT:-Geek0thek/1.0.0 (contact@example.com)}
+      # API Films & Séries — recherche / import (module /api/movies/search).
+      # Toutes les intégrations sont OPTIONNELLES : sans clé, la source
+      # correspondante est désactivée proprement (message explicite, jamais de
+      # crash). État exposé par GET /api/movies/search/status.
+      # TMDb — recherche / détails de FILMS et SÉRIES (clé gratuite :
+      # https://www.themoviedb.org/settings/api). Le jeton d'accès en lecture
+      # v4 (TMDB_READ_ACCESS_TOKEN) est prioritaire s'il est renseigné.
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      TMDB_READ_ACCESS_TOKEN: ${TMDB_READ_ACCESS_TOKEN:-}
+      # OMDb API — recherche par titre / identifiant IMDb (clé gratuite :
+      # https://www.omdbapi.com/apikey.aspx, quota 1000 req/jour).
+      OMDB_API_KEY: ${OMDB_API_KEY:-}
+      # TVmaze — API PUBLIQUE de séries TV, aucune clé requise (usage
+      # raisonnable : timeout propre + cache mémoire côté serveur).
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       # Répertoire du dépôt git déployé (montage en lecture seule ci-dessous)
       LOCAL_REPO_DIR: /repo
@@ -109,7 +160,9 @@ services:
       - geek0thek-net
 
   frontend:
-    # Image pré-compilée publiée par le workflow GitHub Actions (docker-publish.yml)
+    # Image pré-compilée publiée par GitHub Actions (voir .github/workflows/docker-publish.yml).
+    # Dépôt GHCR PRIVÉ : le serveur doit s'authentifier avant `docker compose pull` :
+    #   echo $CR_PAT | docker login ghcr.io -u Irwin0812 --password-stdin
     image: ghcr.io/irwin0812/geek0thek-frontend:latest
     container_name: geek0thek-frontend
     restart: unless-stopped

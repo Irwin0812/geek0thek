@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  ArrowRight, BookOpen, ChevronDown, Dices, Disc3, Gamepad2, Layers, Library, Lock, PenLine, Plus, Tags, Users,
+  ArrowRight, BookOpen, ChevronDown, Clapperboard, Dices, Disc3, Gamepad2, Library, Lock, Plus,
 } from 'lucide-react'
 
 import { api } from '../services/api.js'
@@ -18,8 +18,13 @@ import { useDisplay } from '../services/display.jsx'
 // Thème « Comic Books » : les titres de page (accueil + « Derniers ajouts »)
 // passent en typographie BANGERS / Impact + halo « case de BD » (white stroke,
 // ombre dure). Aucune autre section du dashboard n'est modifiée ici.
-import VinylCard, { EmptyState } from '../components/VinylCard.jsx'
+import DashboardDivider from '../components/DashboardDivider.jsx'
+import VinylCard from '../components/VinylCard.jsx'
 import ComicCard from '../components/ComicCard.jsx'
+import GameCard from '../components/GameCard.jsx'
+import BookCard from '../components/BookCard.jsx'
+import TabletopCard from '../components/TabletopCard.jsx'
+import MovieCard from '../components/MovieCard.jsx'
 import ItemDetailModal from '../components/ItemDetailModal.jsx'
 import { addedDateValue } from '../components/cards.js'
 import { useAppliedTheme, useDismiss, useHoverClose } from '../components/hooks.js'
@@ -49,8 +54,16 @@ export default function Dashboard() {
   const libraryTheme = useAppliedTheme() === 'library'
   const [vinyls, setVinyls] = useState([])
   const [comics, setComics] = useState([])
+  const [games, setGames] = useState([])
+  const [books, setBooks] = useState([])
+  const [tabletops, setTabletops] = useState([])
+  const [movies, setMovies] = useState([])
   const [detailVinyl, setDetailVinyl] = useState(null)
   const [detailComic, setDetailComic] = useState(null)
+  const [detailGame, setDetailGame] = useState(null)
+  const [detailBook, setDetailBook] = useState(null)
+  const [detailTabletop, setDetailTabletop] = useState(null)
+  const [detailMovie, setDetailMovie] = useState(null)
   const [loadError, setLoadError] = useState('')
   // Toast structural { key, params } → `t(key, params)` : émis par les
   // formulaires (AddVinyl / AddComic) au retour depuis le dashboard après
@@ -60,10 +73,14 @@ export default function Dashboard() {
   const load = async () => {
     try {
       // « Derniers ajouts » par type (grilles de cartes) + alimente la grille
-      // BENTO (compteurs Disques / BD / Artistes / Auteurs / Genres / Séries).
-      const [v, c] = await Promise.all([api.vinyls.mine(), api.comics.mine()])
+      // BENTO (compteurs Disques / BD / Jeux vidéo / Jeux de Rôle-Plateau / Films-Séries).
+      const [v, c, g, b, tt, mv] = await Promise.all([api.vinyls.mine(), api.comics.mine(), api.games.mine(), api.books.mine(), api.tabletop.mine(), api.movies.mine()])
       setVinyls(v.vinyls)
       setComics(c.comics)
+      setGames(g.games)
+      setBooks(b.books)
+      setTabletops(tt.tabletops)
+      setMovies(mv.movies)
     } catch (err) {
       setLoadError(err.message)
     }
@@ -96,21 +113,77 @@ export default function Dashboard() {
     )
   const latestVinyls = useMemo(() => byAddedDate(vinyls), [vinyls])
   const latestComics = useMemo(() => byAddedDate(comics), [comics])
+  const latestGames = useMemo(() => byAddedDate(games), [games])
+  const latestBooks = useMemo(() => byAddedDate(books), [books])
+  const latestTabletops = useMemo(() => byAddedDate(tabletops), [tabletops])
+  const latestMovies = useMemo(() => byAddedDate(movies), [movies])
 
-  const stats = useMemo(() => {
-    const artists = new Set(vinyls.map((v) => (v.artist || '').toLowerCase()).filter(Boolean))
-    const genres = new Set(vinyls.map((v) => (v.genre || '').toLowerCase()).filter(Boolean))
-    const series = new Set(comics.map((c) => (c.series || '').toLowerCase()).filter(Boolean))
-    const authors = new Set(
-      comics.flatMap((c) => (c.authors || '').split(',').map((a) => a.trim().toLowerCase())).filter(Boolean)
+  const stats = useMemo(() => ({
+    total: vinyls.length,
+    comics: { total: comics.length },
+    games: { total: games.length },
+    books: { total: books.length },
+    boardGames: { total: tabletops.length },
+    // FILMS / SÉRIES : branché sur la collection réelle (GET /api/movies) —
+    // films + séries confondus (une seule table, colonne entry_type).
+    movies: { total: movies.length },
+  }), [vinyls, comics, games, books, tabletops, movies])
+
+  /**
+   * « Derniers ajouts » — RENDU ADAPTATIF D'UNE CATÉGORIE (grille par rangée) :
+   *  - ≥ 4 éléments : rangée PLEINE LARGEUR (lg:col-span-full), grille 4 colonnes
+   *    desktop (sm : 2 colonnes) ;
+   *  - 1 à 3 éléments : la carte ghost « + Ajouter » comble le dernier slot
+   *    libre de la rangée pleine largeur ;
+   *  - 0 élément : bandeau compact horizontal (~h-20) avec bouton d'ajout rapide.
+   * Habillages de thème conservés (lettrage Bangers sous Comic Books, FUTURA
+   * sous Médiathèque, d'origine ailleurs) — mêmes classes que les anciens
+   * sous-titres de section.
+   */
+  const renderLatestSection = ({ titleKey, collectionPath, addPath, addLabelKey, emptyTitleKey, emptySubtitleKey, icon, items, count, renderCard }) => {
+    // `lib-dash-subtitle` (thème Geek0thek) : ancre CSS des SOUS-TITRES de
+    // section « Derniers ajouts » — ombre portée sombre + halo doré subtil
+    // (cf. themes/dark.css, bloc scellé en fin de fichier). Inerte ailleurs.
+    const h3Class = comicTheme
+      ? 'font-bold uppercase tracking-wide text-xl [color:var(--text-primary)]'
+      : libraryTheme
+        ? 'cb-page-title font-bold text-xl'
+        : 'lib-dash-subtitle font-bold text-slate-200'
+    const viewAllClass = comicTheme ? 'cb-view-all text-sm font-bold hover:underline' : 'text-sm text-gold-400 hover:text-gold-300'
+    // Ouverture DIRECTE du formulaire d'ajout pré-ciblé sur la catégorie —
+    // state.from = dashboard : retour au tableau de bord + toast après
+    // enregistrement (même contrat que les boutons d'origine).
+    const goAdd = () => navigate(addPath, { state: { from: { path: '/' } } })
+    // Chaque section occupe sa propre rangée PLEINE LARGEUR (lg:col-span-full) +
+    // grille 4 colonnes (grid-cols-1 sm:grid-cols-2 lg:grid-cols-4) : c'est la
+    // condition pour qu'un DashboardDivider (pleine largeur) puisse se placer
+    // ENTRE chaque section sans trou ni séparateur orphelin. La ghost card
+    // « + Ajouter » comble le dernier slot libre (1 à 3 éléments). 0 élément :
+    // le bandeau vide occupe TOUTE la largeur — jamais une petite boîte étriquée.
+    return (
+      <div className="lg:col-span-full">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className={h3Class}>{t(titleKey)}</h3>
+          <Link to={collectionPath} className={viewAllClass}>
+            {t('common.viewAll')}
+          </Link>
+        </div>
+        {count === 0 ? (
+          <EmptyBanner
+            icon={icon}
+            title={t(emptyTitleKey)}
+            subtitle={emptySubtitleKey ? t(emptySubtitleKey) : null}
+            onAdd={goAdd}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {items.slice(0, 4).map(renderCard)}
+            {count < 4 && <GhostAddCard label={t(addLabelKey)} onAdd={goAdd} />}
+          </div>
+        )}
+      </div>
     )
-    return {
-      total: vinyls.length,
-      artists: artists.size,
-      genres: genres.size,
-      comics: { total: comics.length, series: series.size, authors: authors.size },
-    }
-  }, [vinyls, comics])
+  }
 
   return (
     // BENTO RIGIDE (2 colonnes Gauche / Droite) : section haute = grid
@@ -118,8 +191,7 @@ export default function Dashboard() {
     // bannières DISQUES / BANDES DESSINÉES en flex-1 ; la colonne droite
     // (lg:col-span-1, flex-col) empile les 3 tuiles « À venir » en flex-1. Les 2
     // colonnes de la grille s'étirent à la même hauteur et TOUT l'espace libre est
-    // absorbé par les enfants flex-1 de chaque colonne → ZÉRO trou. Section basse :
-    // les 4 cartes secondaires en grid sm:grid-cols-2 lg:grid-cols-4 pleine largeur.
+    // absorbé par les enfants flex-1 de chaque colonne → ZÉRO trou.
     // `lib-dash` : ancre CSS du thème « Médiathèque » (src/themes/library.css,
     // bloc « TUILES DU DASHBOARD ») — ré-ancrage des couleurs de texte des tuiles
     // à l'encre chaude du thème. Inerte sous les autres thèmes.
@@ -133,6 +205,10 @@ export default function Dashboard() {
       {/* Modale de détail (clic sur carte) */}
       <ItemDetailModal type="vinyl" item={detailVinyl} onClose={() => setDetailVinyl(null)} onEdit={(v) => { setDetailVinyl(null); navigate(`/vinyles/${v.id}`, { state: { from: { path: '/' } } }) }} />
       <ItemDetailModal type="comic" item={detailComic} onClose={() => setDetailComic(null)} onEdit={(c) => { setDetailComic(null); navigate(`/comics/${c.id}`, { state: { from: { path: '/' } } }) }} />
+      <ItemDetailModal type="game" item={detailGame} onClose={() => setDetailGame(null)} onEdit={(g) => { setDetailGame(null); navigate(`/jeux-video/${g.id}`, { state: { from: { path: '/' } } }) }} />
+      <ItemDetailModal type="book" item={detailBook} onClose={() => setDetailBook(null)} onEdit={(b) => { setDetailBook(null); navigate(`/livres-magazines/${b.id}`, { state: { from: { path: '/' } } }) }} />
+      <ItemDetailModal type="tabletop" item={detailTabletop} onClose={() => setDetailTabletop(null)} onEdit={(g) => { setDetailTabletop(null); navigate(`/jeux-plateau-jdr/${g.id}`, { state: { from: { path: '/' } } }) }} />
+      <ItemDetailModal type="movie" item={detailMovie} onClose={() => setDetailMovie(null)} onEdit={(m) => { setDetailMovie(null); navigate(`/films-series/${m.id}`, { state: { from: { path: '/' } } }) }} />
 
       {/* En-tête : même structure que les barres d'actions des collections —
           cb-actions (thème Comic Books : CARTOUCHE noir franc #191105 liseré or
@@ -148,9 +224,26 @@ export default function Dashboard() {
                   maximal sur bg_comics.jpg) ;
                 - les autres thèmes (« Geek0thek » et suivants) → .comic-greeting
                   (index.css), lettrage identique aux titres principaux. */}
-          <h1 className={comicTheme ? 'font-comic-title text-3xl tracking-wide md:text-5xl' : 'comic-greeting text-2xl md:text-3xl'}>
-            {t('dashboard.greeting', { name: user.firstName })}
-          </h1>
+          {/* NOM SURLIGNÉ (mockup) : le prénom est affiché en COULEUR ACCENT du
+              thème actif — Geek0thek = or/ambre (var(--accent-soft) = gold-300),
+              autres thèmes = leur propre accent (Médiathèque, Disquaire, Néon,
+              BD, Comic Books). Couleur UNIQUEMENT : la police stylisée du thème
+              (.comic-greeting / .font-comic-title) reste inchangée. */}
+          {(() => {
+            const tpl = t('dashboard.greeting') // « Bonjour, {{name}} » (6 langues)
+            const idx = tpl.indexOf('{{name}}')
+            return (
+              <h1 className={comicTheme ? 'font-comic-title text-3xl tracking-wide md:text-5xl' : 'comic-greeting text-2xl md:text-3xl'}>
+                {idx >= 0 ? (
+                  <>
+                    {tpl.slice(0, idx)}
+                    <span style={{ color: 'var(--accent-soft)' }}>{user.firstName}</span>
+                    {tpl.slice(idx + '{{name}}'.length)}
+                  </>
+                ) : tpl}
+              </h1>
+            )
+          })()}
           {/* Bouton unique « Ajouter un média » (menu déroulant, cf. doc bas de page). */}
           <AddMediaDropdown />
         </div>
@@ -164,37 +257,57 @@ export default function Dashboard() {
           blanc au milieu.
 
           COLONNE GAUCHE (lg:col-span-2, pile flex-col gap-6) :
-            1. BANNIÈRE DISQUES (compacte, photo bg_tuile_disques.jpg + overlay sombre,
-               contenu ancré à gauche : icône + label CAPITALES + chiffre gras, actions
-               rapides « Ajouter un disque » / « Tout voir » à droite) ;
+            1. RANGÉE SCINDÉE DISQUES (photo bg_tuile_disques.jpg, accents ambre) /
+               JEUX VIDÉO (photo bg_tuile_jv.jpg, accents violet), côte à côte en grille
+               2 colonnes — contenu ancré à gauche : icône + label CAPITALES + chiffre
+               gras, actions rapides « Ajouter » / « Tout voir » à droite ;
             2. BANNIÈRE BANDES DESSINÉES (id. photo bg_tuile_bd.jpg, accents teal).
-          COLONNE DROITE (lg:col-span-1, pile flex-col gap-4) : les 3 tuiles « À venir »
-          empilées en GLASSMORPHISME SOMBRE (photos bg_tuile_jv / _jdr / _livreszines.jpg,
-          bordure slate subtle white/10, backdrop-blur-md, icône + cadenas + badge
-          PROCHAINEMENT — tables non migrées) : Jeux Vidéo / Jeux de Rôle-Plateau /
-          Livres-Magazines. Chaque tuile est flex-1, elles remplissent la colonne entière.
+          COLONNE DROITE (lg:col-span-1, pile flex-col gap-4) : les 3 tuiles empilées
+          (photos bg_tuile_movie / _livreszines / _jdr.jpg) : Films-Séries (accents
+          bleu) / Livres-Magazines (accents rose) / Jeux de Rôle-Plateau (thème blanc
+          lumineux). Chaque tuile est flex-1, elles remplissent la colonne entière.
 
-          SECTION BASSE : les 4 CARTES SECONDAIRES (grid grid-cols-1 sm:grid-cols-2
-          lg:grid-cols-4 + gap-6) en VERRE DÉPOLI TRANSLUCIDE (glassmorphism, BACKDROP-BLUR-LG) sans photo de fond — bordure et
-          accents assortis au domaine (marron/ambre, prune/violet, vert sombre, bleu nuit). */}
+           les 4 cartes secondaires (Artistes / Genres / Auteurs BD / Séries BD) ont été retirées du dashboard). */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* COLONNE GAUCHE — les 2 colonnes sur 3 (lg:col-span-2) : pile VERTICALE des
-            bannières Disques / Bandes dessinées, toutes deux flex-1 pour s'équider
-            et absorber la hauteur de la colonne. */}
+        {/* COLONNE GAUCHE — les 2 colonnes sur 3 (lg:col-span-2) : pile VERTICALE
+            d'une rangée scindée DISQUES / JEUX VIDÉO (grille 2 colonnes, chacune
+            flex-1) + bannière BANDES DESSINÉES (flex-1) — tout absorbe la hauteur. */}
         <div className="flex flex-col gap-6 lg:col-span-2">
-          {/* 1. Carte DISQUES (bannière horizontale compacte, photo dédiée + overlay). */}
-          <PrimaryStatCard
-            className="flex-1"
-            to="/collection"
-            icon={<Disc3 size={26} />}
-            label={t('dashboard.stats.vinyls')}
-            value={stats.total}
-            bgImage="/img/bg_tuile_disques.jpg"
-            glow="bg-amber-500/40"
-            frame="border-amber-500/30 hover:border-amber-400/60"
-            chip="border-amber-500/40 text-amber-300"
-            numberClass="text-white [text-shadow:0_2px_18px_rgba(245,158,11,0.45)]"
-          />
+          {/* 1. RANGÉE SCINDÉE : DISQUES (gauche) + JEUX VIDÉO (droite), côte à
+              côte sur la largeur de la colonne gauche (grid 2 colonnes, gap-4). */}
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* 1a. Carte DISQUES (bannière horizontale compacte, photo dédiée + overlay). */}
+            <PrimaryStatCard
+              to="/collection"
+              icon={<Disc3 size={26} />}
+              label={t('dashboard.stats.vinyls')}
+              value={stats.total}
+              bgImage="/img/bg_tuile_disques.jpg"
+              glow="bg-amber-500/40"
+              frame="border-amber-500/30 hover:border-amber-400/60"
+              chip="border-amber-500/40 text-amber-300"
+              numberClass="text-white [text-shadow:0_2px_18px_rgba(245,158,11,0.45)]"
+            />
+            {/* 1b. Carte JEUX VIDÉO (photo dédiée bg_tuile_jv.jpg + overlay sombre) :
+                icône manette dans le chip encadré, compteur réel, actions « Ajouter un
+                jeu » + « Tout voir ». Accents VIOLET (domaine jeux vidéo, distinct des
+                accents ambre Disques, teal BD, bleu Films/Séries, rose Livres et
+                émeraude JDR/plateau). */}
+            <PrimaryStatCard
+              to="/jeux-video"
+              icon={<Gamepad2 size={26} />}
+              label={t('dashboard.stats.videoGames')}
+              value={stats.games.total}
+              bgImage="/img/bg_tuile_jv.jpg"
+              glow="bg-violet-500/40"
+              frame="border-violet-500/30 hover:border-violet-400/60"
+              chip="border-violet-500/40 text-violet-300"
+              numberClass="text-white [text-shadow:0_2px_18px_rgba(139,92,246,0.45)]"
+              addTo="/jeux-video/nouveau"
+              tone="violet"
+              addLabel="dashboard.addGame"
+            />
+          </div>
           {/* 2. Carte BANDES DESSINÉES (bannière horizontale compacte, photo dédiée + overlay). */}
           <PrimaryStatCard
             className="flex-1"
@@ -210,76 +323,76 @@ export default function Dashboard() {
           />
         </div>
 
-        {/* COLONNE DROITE — 1 colonne sur 3 : pile VERTICALE des 3 tuiles « À venir »
-            (glassmorphism sombre). Bases de données non migrées : icône cadenas + badge
-            PROCHAINEMENT. Quand une collection ouvrira : retirer le badge et passer un
-            vrai compteur — même composant, rien d'autre à changer. Chaque tuile est
-            flex-1 → elles remplissent toute la hauteur de la colonne gauche. */}
+        {/* COLONNE DROITE — 1 colonne sur 3 : tuile FILMS / SÉRIES (collection ouverte :
+            vrai compteur + actions rapides, même gabarit bannière que Disques / BD)
+            + pile des 2 tuiles restantes. Chaque enfant est flex-1 → elles remplissent
+            toute la hauteur de la colonne. */}
         <div className="flex flex-col gap-4">
-          <SoonCard icon={Gamepad2} label={t('dashboard.stats.videoGames')} bgImage="/img/bg_tuile_jv.jpg" />
-          <SoonCard icon={Dices} label={t('dashboard.stats.boardGames')} bgImage="/img/bg_tuile_jdr.jpg" />
-          <SoonCard icon={Library} label={t('dashboard.stats.books')} bgImage="/img/bg_tuile_livreszines.jpg" />
+          {/* Tuile FILMS / SÉRIES : collection ouverte — compteur réel + « Ajouter un
+              film / série » / « Tout voir ». Accents BLEU (domaine cinéma/séries,
+              distinct des accents ambre Disques, teal BD, violet Jeux vidéo, rose
+              Livres et émeraude JDR/plateau). */}
+          <PrimaryStatCard
+            className="flex-1"
+            to="/films-series"
+            icon={<Clapperboard size={26} />}
+            label={t('dashboard.stats.movies')}
+            value={stats.movies.total}
+            bgImage="/img/bg_tuile_movie.jpg"
+            glow="bg-blue-500/40"
+            frame="border-blue-500/30 hover:border-blue-400/60"
+            chip="border-blue-500/40 text-blue-300"
+            numberClass="text-white [text-shadow:0_2px_18px_rgba(59,130,246,0.45)]"
+            addTo="/films-series/nouveau"
+            tone="blue"
+            addLabel="dashboard.addMovie"
+          />
+          {/* Tuile LIVRES / MAGAZINES : collection ouverte — compteur réel +
+              « Ajouter un livre » / « Tout voir ». Accents rose (domaine
+              livres/magazines, distinct des accents ambre Disques, teal BD et
+              violet Jeux vidéo). */}
+          <PrimaryStatCard
+            className="flex-1"
+            to="/livres-magazines"
+            icon={<Library size={26} />}
+            label={t('dashboard.stats.books')}
+            value={stats.books.total}
+            bgImage="/img/bg_tuile_livreszines.jpg"
+            glow="bg-rose-500/40"
+            frame="border-rose-500/30 hover:border-rose-400/60"
+            chip="border-rose-500/40 text-rose-300"
+            numberClass="text-white [text-shadow:0_2px_18px_rgba(244,63,94,0.45)]"
+            addTo="/livres-magazines/nouveau"
+            tone="rose"
+            addLabel="dashboard.addBook"
+          />
+          {/* Tuile JEUX DE RÔLE / PLATEAU : collection ouverte — compteur réel +
+              « Ajouter un JDR / plateau » (libellé raccourci, cf. i18n) /
+              « Tout voir ». Thème BLANC LUMINEUX : bordure/encadrement blanc,
+              icône/accent blanc, bouton d'ajout assorti (tone white) et HALO
+              LUMINEUX BLANC doux au repos (opacity-40) qui s'intensifie au
+              survol (opacity-80) — distinct des accents ambre Disques, teal BD,
+              violet Jeux vidéo, rose Livres et bleu Films/Séries. */}
+          <PrimaryStatCard
+            className="flex-1"
+            to="/jeux-plateau-jdr"
+            icon={<Dices size={26} />}
+            label={t('dashboard.stats.boardGames')}
+            value={stats.boardGames.total}
+            bgImage="/img/bg_tuile_jdr.jpg"
+            glow="bg-white/50"
+            frame="border-white/70 hover:border-white shadow-[0_0_24px_rgba(255,255,255,0.30)] hover:shadow-[0_0_36px_rgba(255,255,255,0.50)]"
+            chip="border-white/70 text-white"
+            numberClass="text-white [text-shadow:0_2px_18px_rgba(255,255,255,0.55)]"
+            addTo="/jeux-plateau-jdr/nouveau"
+            tone="white"
+            addLabel="dashboard.addBoardGame"
+          />
         </div>
       </div>
 
-      {/* SECTION BASSE — les 4 CARTES SECONDAIRES alignées horizontalement (1 → sm:2 →
-          lg:4 colonnes), en VERRE DÉPOLI TRANSLUCIDE (glassmorphism, backdrop-blur-lg)
-          sans photo de fond : fond teinté à ~20 % d'opacité + bordure fine colorée et
-          accents du domaine appliqués aux chip icône, halo et flèche (objets `theme`). */}
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Artistes / Groupes — verre dépoli teinté marron chaud + accents ambre. */}
-        <SecondaryStatCard
-          to="/collection"
-          icon={<Users size={16} />}
-          label={t('dashboard.stats.artists')}
-          value={stats.artists}
-          theme={{
-            card: 'bg-[#2a1a15]/20 border-amber-500/30 hover:border-amber-400/60',
-            glow: 'bg-amber-500/30',
-            chip: 'border-amber-500/40 text-amber-300',
-            arrow: 'text-amber-300',
-          }}
-        />
-        {/* Genres Musicaux — verre dépoli teinté prune + accents violet. */}
-        <SecondaryStatCard
-          to="/collection"
-          icon={<Tags size={16} />}
-          label={t('dashboard.stats.musicalGenres')}
-          value={stats.genres}
-          theme={{
-            card: 'bg-[#221528]/20 border-purple-500/30 hover:border-purple-400/60',
-            glow: 'bg-purple-500/30',
-            chip: 'border-purple-500/40 text-purple-300',
-            arrow: 'text-purple-300',
-          }}
-        />
-        {/* Auteurs BD — verre dépoli teinté vert sombre + accents émeraude. */}
-        <SecondaryStatCard
-          to="/comics"
-          icon={<PenLine size={16} />}
-          label={t('dashboard.stats.comicAuthors')}
-          value={stats.comics.authors}
-          theme={{
-            card: 'bg-[#11221c]/20 border-emerald-500/30 hover:border-emerald-400/60',
-            glow: 'bg-emerald-500/30',
-            chip: 'border-emerald-500/40 text-emerald-300',
-            arrow: 'text-emerald-300',
-          }}
-        />
-        {/* Séries BD — verre dépoli teinté bleu nuit + accents bleus. */}
-        <SecondaryStatCard
-          to="/comics"
-          icon={<Layers size={16} />}
-          label={t('dashboard.stats.comicSeries')}
-          value={stats.comics.series}
-          theme={{
-            card: 'bg-[#121929]/20 border-blue-500/30 hover:border-blue-400/60',
-            glow: 'bg-blue-500/30',
-            chip: 'border-blue-500/40 text-blue-300',
-            arrow: 'text-blue-300',
-          }}
-        />
-      </div>
+      {/* Séparateur design : transition tuiles du dashboard → « Derniers ajouts ». */}
+      <DashboardDivider />
 
       {/* ============ DERNIERS AJOUTS (thème Comic Books : titres en lettrage « case BD ») ============
           Tuiles : les cartes passent automatiquement en PAPIER BLANC FRANC
@@ -298,107 +411,330 @@ export default function Dashboard() {
             ? 'font-comic-title mb-6 text-3xl tracking-wide md:text-4xl'
             : libraryTheme
               ? 'cb-page-title mb-4 text-lg font-bold uppercase tracking-wider'
-              : 'text-lg font-bold uppercase tracking-wider text-white mb-4'
+              // lib-dash-subtitle (thème Geek0thek) : ombre portée sombre + halo
+              // doré subtil (cf. themes/dark.css, bloc scellé en fin de fichier).
+              : 'lib-dash-subtitle mb-4 text-lg font-bold uppercase tracking-wider text-white'
         }>
           {t('dashboard.latestAdds')}
         </h2>
+        {/* GRILLE : les 6 catégories sont des enfants d'une même grille
+            lg:grid-cols-4 — chaque section occupe sa propre rangée PLEINE
+            LARGEUR (lg:col-span-full, grille 4 colonnes), séparée des autres
+            par un DashboardDivider (pleine largeur) ; la ghost card « + Ajouter »
+            comble le dernier slot libre (1 à 3 éléments) ; 0 élément = bandeau
+            compact horizontal (~h-20). Jamais de séparateur orphelin en fin de
+            liste ni avant/après une section vide. */}
         {loadError ? (
           <p className={`text-sm ${comicTheme ? 'dashboard-load-error font-bold' : 'text-rose-400'}`}>{loadError}</p>
         ) : (
-          <div className="space-y-8">
+          <div className="grid grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-4">
             {/* Disques */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                {/* Sous-titre « Disques » : encre du thème (noir chaud) + halo blanc
-                    discret — jamais de gris slate qui se fondrait dans la photo.
-                    Sous « Médiathèque », lettrage FUTURA de la charte (cf.
-                    .cb-page-title de library.css). */}
-                <h3 className={
-                  comicTheme
-                    ? 'font-bold uppercase tracking-wide text-xl [color:var(--text-primary)]'
-                    : libraryTheme
-                      ? 'cb-page-title font-bold text-xl'
-                      : 'font-bold text-slate-200'
-                }>
-                  {t('dashboard.vinylsSection')}
-                </h3>
-                {/* Lien « Tout voir » : sous Comic Books, lettrage « case BD » (Bangers
-                    blanc + contour/ombre noire, cf. .cb-view-all dans themes/comic-books.css)
-                    — même typo que le titre « DERNIERS AJOUTS », taille d'origine conservée. */}
-                <Link to="/collection" className={comicTheme ? 'cb-view-all text-sm font-bold hover:underline' : 'text-sm text-gold-400 hover:text-gold-300'}>
-                  {t('common.viewAll')}
-                </Link>
-              </div>
-              {vinyls.length === 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <EmptyState
-                    title={t('dashboard.emptyVinylTitle')}
-                    subtitle={t('dashboard.emptyVinylSubtitle')}
-                    action={<button type="button" className="btn-primary" onClick={() => navigate('/vinyles/nouveau', { state: { from: { path: '/' } } })}>{t('dashboard.addVinyl')}</button>}
-                  />
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {latestVinyls.slice(0, 4).map((v) => (
-                    <VinylCard
-                      key={v.id}
-                      vinyl={v}
-                      size="sm"
-                      view={settings.jukebox ? 'jukebox' : 'card'}
-                      showTitle={settings.showTitle}
-                      showYear={settings.showYear}
-                      showAddedDate
-                      onClick={() => setDetailVinyl(v)}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            {renderLatestSection({
+              titleKey: 'dashboard.vinylsSection',
+              collectionPath: '/collection',
+              addPath: '/vinyles/nouveau',
+              addLabelKey: 'dashboard.addVinyl',
+              emptyTitleKey: 'dashboard.emptyVinylTitle',
+              emptySubtitleKey: 'dashboard.emptyVinylSubtitle',
+              icon: <Disc3 size={20} />,
+              items: latestVinyls,
+              count: vinyls.length,
+              renderCard: (v) => (
+                <VinylCard
+                  key={v.id}
+                  vinyl={v}
+                  size="sm"
+                  view={settings.jukebox ? 'jukebox' : 'card'}
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailVinyl(v)}
+                />
+              ),
+            })}
+
+            {/* Séparateur design entre sections de bibliothèque (pleine largeur). */}
+            <DashboardDivider className="lg:col-span-full" />
 
             {/* BDs */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className={
-                  comicTheme
-                    ? 'font-bold uppercase tracking-wide text-xl [color:var(--text-primary)]'
-                    : libraryTheme
-                      ? 'cb-page-title font-bold text-xl'
-                      : 'font-bold text-slate-200'
-                }>
-                  {t('dashboard.comicsSection')}
-                </h3>
-                <Link to="/comics" className={comicTheme ? 'cb-view-all text-sm font-bold hover:underline' : 'text-sm text-gold-400 hover:text-gold-300'}>
-                  {t('common.viewAll')}
-                </Link>
-              </div>
-              {comics.length === 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <EmptyState
-                    title={t('dashboard.emptyComicTitle')}
-                    subtitle={t('dashboard.emptyComicSubtitle')}
-                    action={<button type="button" className="btn-primary" onClick={() => navigate('/comics/nouveau', { state: { from: { path: '/' } } })}>{t('dashboard.addComic')}</button>}
-                  />
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {latestComics.slice(0, 4).map((c) => (
-                    <ComicCard
-                      key={c.id}
-                      comic={c}
-                      size="sm"
-                      view={settings.jukebox ? 'jukebox' : 'card'}
-                      showTitle={settings.showTitle}
-                      showYear={settings.showYear}
-                      showAddedDate
-                      onClick={() => setDetailComic(c)}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            {renderLatestSection({
+              titleKey: 'dashboard.comicsSection',
+              collectionPath: '/comics',
+              addPath: '/comics/nouveau',
+              addLabelKey: 'dashboard.addComic',
+              emptyTitleKey: 'dashboard.emptyComicTitle',
+              emptySubtitleKey: 'dashboard.emptyComicSubtitle',
+              icon: <BookOpen size={20} />,
+              items: latestComics,
+              count: comics.length,
+              renderCard: (c) => (
+                <ComicCard
+                  key={c.id}
+                  comic={c}
+                  size="sm"
+                  view={settings.jukebox ? 'jukebox' : 'card'}
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailComic(c)}
+                />
+              ),
+            })}
+
+            {/* Séparateur design entre sections de bibliothèque (pleine largeur). */}
+            <DashboardDivider className="lg:col-span-full" />
+
+            {/* Jeux vidéo — rangée PLEINE LARGEUR : grille 4 colonnes
+                (grid-cols-1 sm:grid-cols-2 lg:grid-cols-4), même avec 1 à 3
+                éléments ; ghost card « + Ajouter » dans le dernier slot libre. */}
+            {renderLatestSection({
+              titleKey: 'dashboard.gamesSection',
+              collectionPath: '/jeux-video',
+              addPath: '/jeux-video/nouveau',
+              addLabelKey: 'dashboard.addGame',
+              emptyTitleKey: 'dashboard.emptyGameTitle',
+              emptySubtitleKey: 'dashboard.emptyGameSubtitle',
+              icon: <Gamepad2 size={20} />,
+              items: latestGames,
+              count: games.length,
+              renderCard: (g) => (
+                <GameCard
+                  key={g.id}
+                  game={g}
+                  size="sm"
+                  view={settings.jukebox ? 'jukebox' : 'card'}
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailGame(g)}
+                />
+              ),
+            })}
+
+            {/* Séparateur design entre sections de bibliothèque (pleine largeur). */}
+            <DashboardDivider className="lg:col-span-full" />
+
+            {/* Livres / Magazines — rangée PLEINE LARGEUR : grille 4 colonnes
+                (grid-cols-1 sm:grid-cols-2 lg:grid-cols-4), même avec 1 à 3
+                éléments ; ghost card « + Ajouter un livre » en pointillés dans
+                le dernier slot libre. */}
+            {renderLatestSection({
+              titleKey: 'dashboard.booksSection',
+              collectionPath: '/livres-magazines',
+              addPath: '/livres-magazines/nouveau',
+              addLabelKey: 'dashboard.addBook',
+              emptyTitleKey: 'dashboard.emptyBookTitle',
+              emptySubtitleKey: 'dashboard.emptyBookSubtitle',
+              icon: <Library size={20} />,
+              items: latestBooks,
+              count: books.length,
+              renderCard: (b) => (
+                <BookCard
+                  key={b.id}
+                  book={b}
+                  size="sm"
+                  view={settings.jukebox ? 'jukebox' : 'card'}
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailBook(b)}
+                />
+              ),
+            })}
+
+            {/* Séparateur design entre sections de bibliothèque (pleine largeur). */}
+            <DashboardDivider className="lg:col-span-full" />
+
+            {/* Jeux de Rôle / Plateau — rangée PLEINE LARGEUR : grille 4 colonnes
+                (grid-cols-1 sm:grid-cols-2 lg:grid-cols-4), même avec 1 à 3
+                éléments ; ghost card « + Ajouter un jeu » en pointillés dans le
+                dernier slot libre. */}
+            {renderLatestSection({
+              titleKey: 'dashboard.boardGamesSection',
+              collectionPath: '/jeux-plateau-jdr',
+              addPath: '/jeux-plateau-jdr/nouveau',
+              addLabelKey: 'dashboard.addBoardGame',
+              emptyTitleKey: 'dashboard.emptyBoardGameTitle',
+              emptySubtitleKey: 'dashboard.emptyBoardGameSubtitle',
+              icon: <Dices size={20} />,
+              items: latestTabletops,
+              count: tabletops.length,
+              renderCard: (g) => (
+                <TabletopCard
+                  key={g.id}
+                  item={g}
+                  size="sm"
+                  view={settings.jukebox ? 'jukebox' : 'card'}
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailTabletop(g)}
+                />
+              ),
+            })}
+
+            {/* Séparateur design entre sections de bibliothèque (pleine largeur). */}
+            <DashboardDivider className="lg:col-span-full" />
+
+            {/* Films / Séries */}
+            {renderLatestSection({
+              titleKey: 'dashboard.moviesSection',
+              collectionPath: '/films-series',
+              addPath: '/films-series/nouveau',
+              addLabelKey: 'dashboard.addMovie',
+              emptyTitleKey: 'dashboard.emptyMovieTitle',
+              emptySubtitleKey: 'dashboard.emptyMovieSubtitle',
+              icon: <Clapperboard size={20} />,
+              items: latestMovies,
+              count: movies.length,
+              renderCard: (m) => (
+                <MovieCard
+                  key={m.id}
+                  movie={m}
+                  size="sm"
+                  showTitle={settings.showTitle}
+                  showYear={settings.showYear}
+                  showBadges={settings.showBadges}
+                  imageType={settings.imageType}
+                  showAddedDate
+                  onClick={() => setDetailMovie(m)}
+                />
+              ),
+            })}
           </div>
         )}
       </section>
+    </div>
+  )
+}
+
+/**
+ * CARTE GHOST « + Ajouter » des grilles « Derniers ajouts » : UNE seule carte
+ * en pointillés par section, dans le dernier slot libre (catégories 1–3
+ * éléments). Fond sombre translucide adapté au thème actif (variables CSS du
+ * thème — --bg-elevated / --text-muted / --accent-strong), icône « + » centrée
+ * + libellé court traduit (6 langues, clés dashboard.add* existantes).
+ * Ouverture DIRECTE du formulaire d'ajout pré-ciblé sur la catégorie.
+ * Mise en lumière subtile au survol : liseré accent du thème + fond légèrement
+ * plus dense — jamais de style bleu d'origine.
+ */
+function GhostAddCard({ label, onAdd }) {
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      aria-label={label}
+      className="recent-card group flex min-h-40 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed p-3 transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent-strong)_60%,transparent)]"
+      style={{
+        borderColor: 'color-mix(in srgb, var(--text-muted) 35%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 45%, transparent)',
+        color: 'var(--text-muted)',
+      }}
+      onMouseEnter={(e) => {
+        // Mockup ghost-card:hover — fond accent-soft + texte primaire (couleur du
+        // thème actif uniquement, jamais de style bleu d'origine). Le CONTOUR
+        // accent au survol est porté par la règle partagée `.recent-card:hover`
+        // (src/recent-card-hover.css) — même contrat que les cartes de la grille.
+        e.currentTarget.style.backgroundColor = 'color-mix(in srgb, var(--accent-soft) 14%, transparent)'
+        e.currentTarget.style.color = 'var(--text-primary)'
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.backgroundColor = 'color-mix(in srgb, var(--bg-elevated) 45%, transparent)'
+        e.currentTarget.style.color = 'var(--text-muted)'
+      }}
+    >
+      <span className="grid h-10 w-10 place-items-center rounded-full border transition-transform duration-300 group-hover:scale-110" style={{ borderColor: 'color-mix(in srgb, var(--text-muted) 40%, transparent)' }}>
+        <Plus size={18} strokeWidth={2.5} aria-hidden="true" />
+      </span>
+      <span className="px-2 text-center text-xs font-semibold leading-snug">{label}</span>
+    </button>
+  )
+}
+
+/**
+ * BANDEAU COMPACT « catégorie vide » des grilles « Derniers ajouts » (mockup) :
+ * icône de la catégorie dans un chip encadré + titre de la collection + badge
+ * « 0 élément » + texte d'ajout rapide court, bouton « + Ajouter » à droite.
+ * Bordure en pointillés + fond translucide adaptés au thème actif (variables CSS
+ * du thème) ; le bouton reprend l'accent du thème (var(--accent-soft) /
+ * var(--accent-border) / var(--accent-text)) — jamais de style bleu d'origine.
+ */
+function EmptyBanner({ icon, title, subtitle, onAdd }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      className="flex min-h-[80px] w-full flex-col items-start justify-between gap-3 rounded-2xl border-2 border-dashed px-4 py-3.5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_0_18px_-2px_color-mix(in_srgb,var(--accent-strong)_45%,transparent)] sm:flex-row sm:items-center sm:gap-3.5 sm:px-5"
+      style={{
+        borderColor: 'color-mix(in srgb, var(--text-muted) 30%, transparent)',
+        backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 40%, transparent)',
+      }}
+      onMouseEnter={(e) => {
+        // Contour + lueur accent du thème ACTIF au survol (jamais figé en jaune) :
+        // même contrat que les cartes / ghost cards des grilles « Derniers ajouts ».
+        e.currentTarget.style.borderColor = 'color-mix(in srgb, var(--accent-strong) 70%, transparent)'
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.borderColor = 'color-mix(in srgb, var(--text-muted) 30%, transparent)'
+      }}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        {/* Icône de la catégorie dans un chip encadré (accent du thème). */}
+        <span
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
+          style={{
+            borderColor: 'color-mix(in srgb, var(--text-muted) 25%, transparent)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 60%, transparent)',
+            color: 'var(--accent-soft)',
+          }}
+        >
+          {icon}
+        </span>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+            {/* Badge « 0 élément » (i18n dashboard.emptyBadge, 6 langues). */}
+            <span
+              className="shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--text-muted) 12%, transparent)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {t('dashboard.emptyBadge')}
+            </span>
+          </div>
+          {/* Texte d'ajout rapide (sous-titre de la catégorie vide) : affiché
+              ENTIÈREMENT, sans troncature — le bandeau occupe toute la largeur
+              de la section (lg:col-span-full), il y a toujours assez de place. */}
+          {subtitle && (
+            <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>{subtitle}</p>
+          )}
+        </div>
+      </div>
+      {/* Bouton d'ajout rapide : accent du thème actif (couleur uniquement). */}
+      <button
+        type="button"
+        onClick={onAdd}
+        className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent-strong)_60%,transparent)]"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--accent-soft) 18%, transparent)',
+          borderColor: 'color-mix(in srgb, var(--accent-strong) 45%, transparent)',
+          color: 'var(--accent-soft)',
+        }}
+      >
+        <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
+        {t('dashboard.quickAdd')}
+      </button>
     </div>
   )
 }
@@ -420,8 +756,14 @@ export default function Dashboard() {
  * overflow-hidden — le halo doit déborder) ; la carte INNER (overflow-hidden
  * rounded-2xl) contient photo, overlay et contenu.
  */
-function PrimaryStatCard({ to, icon, label, value, bgImage, glow, frame, chip, numberClass, className = '' }) {
+function PrimaryStatCard({ to, icon, label, value, bgImage, glow, frame, chip, numberClass, addTo, tone, addLabel, className = '' }) {
   const { t } = useTranslation()
+  // Bouton d'ajout rapide : props explicites (addTo / tone / addLabel) pour les
+  // collections futures ; par défaut on reproduit EXACTEMENT le comportement
+  // historique des deux tuiles d'origine (Disques → vinyles, BD → comics).
+  const addPath = addTo ?? (to === '/collection' ? '/vinyles/nouveau' : '/comics/nouveau')
+  const addTone = tone ?? (frame.includes('amber') ? 'amber' : 'teal')
+  const addKey = addLabel ?? (to === '/collection' ? 'dashboard.addVinyl' : 'dashboard.addComic')
   return (
     <div className={`group relative min-h-0 rounded-2xl transition-all duration-300 ease-out hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50 ${className}`}>
       {/* Halo lumineux : première couche peinte → derrière la carte ; déborde
@@ -456,106 +798,14 @@ function PrimaryStatCard({ to, icon, label, value, bgImage, glow, frame, chip, n
         {/* ACTIONS RAPIDES : bouton d'ajout (accent du domaine) + lien direct —
             ancrées à droite de la bannière (au lieu du bas dans le format carré). */}
         <span className="relative ml-auto flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-          <QuickAction to={to === '/collection' ? '/vinyles/nouveau' : `/comics/nouveau`} tone={frame.includes('amber') ? 'amber' : 'teal'} state={{ from: { path: '/' } }}>
+          <QuickAction to={addPath} tone={addTone} state={{ from: { path: '/' } }}>
             <Plus size={14} strokeWidth={2.75} aria-hidden="true" />
-            {t(`dashboard.${to === '/collection' ? 'addVinyl' : 'addComic'}`)}
+            {t(addKey)}
           </QuickAction>
           <QuickAction to={to} tone="neutral">
             {t('common.viewAll')}
             <ArrowRight size={14} strokeWidth={2.5} aria-hidden="true" />
           </QuickAction>
-        </span>
-      </div>
-    </div>
-  )
-}
-
-/**
- * BENTO — CARTE SECONDAIRE (Artistes / Groupes, Genres, Auteurs BD, Séries) :
- * AUCUNE photo de fond → STYLE VERRE DÉPOLI TRANSLUCIDE (glassmorphism) : fond
- * teinté du domaine à ~20 % d'opacité (hex + /20 dans `theme.card`) + BACKDROP-BLUR-LG
- * qui dépolit l'arrière-plan de la page, comme les tuiles grises « À venir ».
- * Identité visuelle conservée par thème { card, glow, chip, arrow } :
- *   - marron/bordeaux chaud + accents AMBRE  → Artistes / Groupes,
- *   - violet/prune sombre + bordure assortie → Genres Musicaux,
- *   - vert sombre élégant + accents Émeraude → Auteurs BD,
- *   - bleu nuit sombre + accents bleus       → Séries BD.
- * Bordure FINE et translucente du thème (border-*-500/30) qui s'éclaire au survol,
- * flèche ArrowRight du thème qui glisse en fin de ligne. La carte ENTIERE est un lien
- * direct vers la collection concernée (accessible au clavier, focus visible) — « Accès
- * direct sur chaque carte active » du spec. Contenu p-6, flèche masquée sur mobile
- * étroit (sm:flex) pour préserver la lisibilité de la grille 4 colonnes.
- */
-function SecondaryStatCard({ to, icon, label, value, theme = { card: '', glow: '', chip: '', arrow: 'text-slate-300' }, className = '' }) {
-  // Thème « Médiathèque » : structure + fond d'origine CONSERVÉS (verre dépoli
-  // translucide) — seule la COULEUR DU TEXTE change pour une lisibilité parfaite
-  // sur le fond clair du thème. Le label / chiffre d'origine (text-slate-200 /
-  // text-white, pensés pour un fond sombre) seraient illisibles sur le verre
-  // clair : ils passent à l'encre chaude du thème (cf. bloc « TUILES DU DASHBOARD »
-  // de library.css). Composant local au Dashboard → condition JSX fiable.
-  const libraryTheme = useAppliedTheme() === 'library'
-  return (
-    <div className={`group relative h-full rounded-2xl transition-all duration-300 ease-out hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50 ${className}`}>
-      {/* Halo lumineux du thème (blur-2xl déporté hors du cadre). */}
-      <span aria-hidden="true" className={`pointer-events-none absolute -inset-2.5 rounded-[20px] opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-60 ${theme.glow}`} />
-      <Link
-        to={to}
-        aria-label={`${label} — ${value}`}
-        className={`relative flex h-full min-h-[120px] items-center gap-4 overflow-hidden rounded-2xl border p-6 backdrop-blur-lg transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-500/60 ${theme.card}`}
-      >
-        <span className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border bg-[#0b0f18]/40 shadow-lg shadow-black/30 backdrop-blur-sm ${theme.chip}`}>
-          {icon}
-        </span>
-        <span className="relative min-w-0">
-          {/* Label + chiffre : blanc d'origine (fond sombre) ; sous « Médiathèque »,
-              encre chaude du thème (ré-ancrage CSS, cf. library.css). */}
-          <span className={`block truncate text-[11px] font-semibold uppercase tracking-wider ${libraryTheme ? '' : 'text-slate-200'}`}>{label}</span>
-          <span className={`mt-0.5 block text-3xl font-extrabold leading-none ${libraryTheme ? '' : 'text-white'}`}>{value}</span>
-        </span>
-        {/* Flèche « accès direct » du thème : apparaissant au survol (glisse à gauche). */}
-        <span className="relative ml-auto hidden shrink-0 sm:flex">
-          <ArrowRight size={16} aria-hidden="true" className={`-translate-x-2 opacity-0 transition-all duration-300 group-hover:translate-x-0 group-hover:opacity-100 ${theme.arrow}`} />
-        </span>
-      </Link>
-    </div>
-  )
-}
-
-/**
- * BENTO — CARTE « À VENIR » (Jeux vidéo / Jeux de rôle-plateau / Livres-Mag) :
- * pile de la COLONNE DROITE (lg:col-span-1, flex-col gap-4). Style GLASSMORPHISME
- * SOMBRE — verre dépoli (bg-night-950/40 + BACKDROP-BLUR-MD sur la photo dédiée
- * posée dessous → bokeh), BORDURES SLATE subtiles, teintes NEUTRES : aucun accent
- * coloré tant que la collection est fermée. Icône du domaine en gris + cadenas
- * LUCIDE dans le badge distinctif « PROCHAINEMENT » (clé dashboard.soonTitle).
- * Chaque tuile est flex-1 → les 3 remplissent toute la hauteur de la colonne
- * droite (= hauteur de la colonne gauche, les deux colonnes de la grille étant
- * stretchées ensemble) ; il n'y a donc pas de place pour un trou.
- * Évolution prévue : quand la table existera, retirer ce composant au profit
- * d'une PrimaryStatCard du domaine — idem photo de fond.
- */
-function SoonCard({ icon: Icon, label, bgImage }) {
-  const { t } = useTranslation()
-  return (
-    <div className="group relative min-h-0 flex-1 rounded-xl transition-all duration-300 ease-out hover:-translate-y-1 hover:shadow-xl hover:shadow-black/50">
-      {/* Halo neutre discret (slate) — le « glow » des sections à venir. */}
-      <span aria-hidden="true" className="pointer-events-none absolute -inset-2 rounded-[14px] bg-slate-500/25 opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-60" />
-      {/* Tuile élastique (flex-1) : les 3 tuiles se partagent à égalité la hauteur
-          de la colonne droite — toute la zone est remplie, rien ne déborde. */}
-      <div className="relative flex h-full flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-slate-700/70 bg-night-950/40 p-4 text-center backdrop-blur-md transition-colors duration-300 group-hover:border-slate-500/70">
-        {/* Photo dédiée derrière le VERRE (backdrop-blur-md la dépolit → bokeh). */}
-        <img src={bgImage} alt="" aria-hidden="true" loading="lazy" className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-70" />
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/40" />
-
-        <span className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-night-950/50 text-slate-300 shadow-lg shadow-black/40 backdrop-blur-md transition-colors duration-300 group-hover:text-slate-100">
-          <Icon size={22} aria-hidden="true" />
-        </span>
-        <span className="relative text-[11px] font-semibold uppercase tracking-wider text-slate-300 drop-shadow-sm">{label}</span>
-
-        {/* Badge distinctif PROCHAINEMENT + cadenas (cadenas LUCIDE). */}
-        <span className="relative inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-night-950/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 backdrop-blur-sm">
-          <Lock size={11} strokeWidth={2.25} aria-hidden="true" />
-          {t('dashboard.soonTitle')}
         </span>
       </div>
     </div>
@@ -583,11 +833,22 @@ function QuickAction({ to, tone = 'neutral', state, children }) {
     ? {
         amber: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
         teal: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
+        rose: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
+        emerald: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
+        blue: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
+        white: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
         neutral: 'border-slate-950 bg-amber-400 text-slate-950 hover:bg-yellow-400',
       }
     : {
         amber: 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 hover:text-amber-100 focus-visible:ring-amber-500/60',
         teal: 'border-teal-500/40 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25 hover:text-teal-100 focus-visible:ring-teal-500/60',
+        violet: 'border-violet-500/40 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25 hover:text-violet-100 focus-visible:ring-violet-500/60',
+        rose: 'border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 hover:text-rose-100 focus-visible:ring-rose-500/60',
+        emerald: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 hover:text-emerald-100 focus-visible:ring-emerald-500/60',
+        blue: 'border-blue-500/40 bg-blue-500/15 text-blue-200 hover:bg-blue-500/25 hover:text-blue-100 focus-visible:ring-blue-500/60',
+        // BLANC LUMINEUX (tuile JEUX DE RÔLE / PLATEAU) : bordure + halo blanc net,
+        // fond translucide sombre pour la lisibilité du lettrage blanc au repos.
+        white: 'border-white/70 bg-night-950/40 text-white shadow-[0_0_14px_rgba(255,255,255,0.35)] hover:bg-white/15 hover:shadow-[0_0_22px_rgba(255,255,255,0.55)] focus-visible:ring-white/70',
         neutral: 'border-white/10 bg-night-950/60 text-slate-300 hover:bg-night-800/80 hover:text-white focus-visible:ring-gold-500/60',
       }
   return (
@@ -646,9 +907,10 @@ function AddMediaDropdown() {
   const options = [
     { to: '/vinyles/nouveau', label: t('dashboard.addMedia.vinyl'), enabled: true },
     { to: '/comics/nouveau', label: t('dashboard.addMedia.comic'), enabled: true },
-    { to: '/livres/nouveau', label: t('dashboard.addMedia.book'), enabled: false },
-    { to: '/jeux-de-mesa/nouveau', label: t('dashboard.addMedia.boardGame'), enabled: false },
-    { to: '/jeux-video/nouveau', label: t('dashboard.addMedia.videoGame'), enabled: false },
+    { to: '/livres-magazines/nouveau', label: t('dashboard.addMedia.book'), enabled: true },
+    { to: '/jeux-plateau-jdr/nouveau', label: t('dashboard.addMedia.boardGame'), enabled: true },
+    { to: '/jeux-video/nouveau', label: t('dashboard.addMedia.videoGame'), enabled: true },
+    { to: '/films-series/nouveau', label: t('dashboard.addMedia.movie'), enabled: true },
   ]
 
   const pick = (opt) => {
@@ -746,8 +1008,9 @@ function TypeIcon({ opt, libraryTheme = false }) {
   const orange = libraryTheme && opt.enabled ? 'text-[#FF6B35]' : ''
   if (opt.to === '/vinyles/nouveau') return <Disc3 size={15} className={`${cls} ${orange || 'text-gold-400'}`} aria-hidden="true" />
   if (opt.to === '/comics/nouveau') return <BookOpen size={15} className={`${cls} ${orange || 'text-teal-400'}`} aria-hidden="true" />
-  if (opt.to.startsWith('/livres')) return <Library size={15} className={`${cls}`} aria-hidden="true" />
-  if (opt.to.startsWith('/jeux-de-mesa')) return <Dices size={15} className={`${cls}`} aria-hidden="true" />
+  if (opt.to.startsWith('/livres')) return <Library size={15} className={`${cls} ${orange || 'text-rose-400'}`} aria-hidden="true" />
+  if (opt.to.startsWith('/jeux-plateau-jdr')) return <Dices size={15} className={`${cls} ${orange || 'text-emerald-400'}`} aria-hidden="true" />
+  if (opt.to.startsWith('/films-series')) return <Clapperboard size={15} className={`${cls} ${orange || 'text-blue-400'}`} aria-hidden="true" />
   return <Gamepad2 size={15} className={`${cls}`} aria-hidden="true" />
 }
 

@@ -1,0 +1,21 @@
+-- ============================================================
+-- Migration 019 : quota de stockage DB (colonne « Volume DB »)
+-- Ajoute la colonne users.storage_quota_bytes : taille allouée EN
+-- OCTETS au compte (colonne « Volume DB » de la page « Gestion des
+-- utilisateurs »). NULL = non définie explicitement : le backend
+-- retombe alors sur la valeur par défaut par utilisateur (env
+-- USER_STORAGE_QUOTA_MB, défaut 100 Mo). Un quota nul/négatif est
+-- traité comme « non défini » et le pourcentage renvoyé est calculé
+-- sans division par zéro (cf. backend/src/utils/userStatus.js ->
+-- computeStoragePercent).
+-- Idempotente (IF NOT EXISTS) : sans effet si déjà appliquée.
+-- NB : cette même migration est également appliquée automatiquement au
+-- démarrage de l'API (backend/src/config/db.js, tableau MIGRATIONS :
+-- « users.storage-quota »). Ce script sert à l'application manuelle
+-- (psql) sur une base existante.
+--
+-- Usage :
+--   psql "$DATABASE_URL" -f database/migrations/019_add_user_storage_quota.sql
+-- ============================================================
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_quota_bytes BIGINT;

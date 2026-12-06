@@ -13,6 +13,10 @@ const { validatePassword } = require('../utils/password');
 const emailService = require('../utils/emailService');
 const totp = require('../utils/totp');
 const { convertFileToWebP } = require('../utils/imageProcessor');
+// Masquage partiel de l'e-mail + statut calculé (Spécial / Actif / Inscrit /
+// Inactif) + pourcentage de stockage DB — colonnes « Email », « Statut » et
+// « Volume DB » de la page « Gestion des utilisateurs ».
+const { maskEmail, computeUserStatus, explainUserStatus, computeStoragePercent } = require('../utils/userStatus');
 // Service GÉNÉRIQUE de nettoyage des fichiers d'image uploadés (suppression
 // physique + garde avatar) — partagé par toutes les entités.
 const { deleteAvatarFile } = require('../utils/imageCleanupService');
@@ -46,7 +50,8 @@ function mapUser(row) {
     // enregistré / validé pour le compte (POST /api/users/donation).
     isDonor: row.is_donor === true,
     // Langue préférée (code ISO 639-1) : « en » en dépit de toute valeur NULL
-    // résiduelle (la colonne est NOT NULL DEFAULT 'en' depuis la migration).
+    // résiduelle (la colonne est NOT NULL DEFAULT 'en' depuis la migration
+    // users.language-default-en).
     language: row.language || 'en',
     // Thème visuel préféré (cf. THEMES) : « dark » en dépit de toute valeur
     // NULL résiduelle (la colonne est NOT NULL DEFAULT 'dark' depuis la
@@ -59,9 +64,98 @@ function mapUser(row) {
     address: row.address || null,
     country: row.country || null,
     createdAt: row.created_at,
+    // Compteur de disques : plus affiché dans le tableau (colonnes de
+    // collections retirées) mais toujours exposé — la modale de suppression
+    // l'utilise pour le message « et X disque(s) seront supprimés ».
     vinylCount: row.vinyl_count !== undefined ? Number(row.vinyl_count) : null,
-    comicCount: row.comic_count !== undefined ? Number(row.comic_count) : null,
+    // Dernière connexion (colonne users.last_login_at) — exposée telle quelle ;
+    // NULL = jamais connecté.
+    lastLoginAt: row.last_login_at || null,
+    // E-mail MASQUÉ partiellement (jamais l'adresse complète dans la liste
+    // admin) : 1er + dernier caractère de la partie locale conservés, astérisques
+    // à l'intérieur ; domaine : 1er caractère + astérisques, « . » + dernier
+    // caractère de l'extension (ex. irwin@igerarts.be -> i***n@i*******.*e).
+    // '' si l'e-mail est manquant (le frontend affiche alors « — »).
+    emailMasked: maskEmail(row.email),
+    // Statut calculé (cf. utils/userStatus.js) — règles exactes :
+    //   'special'    — administrateur (role = 'admin') ;
+    //   'inactive'   — membre inscrit depuis >= 1 mois sans AVOIR JAMAIS
+    //                  changé son mot de passe, OU membre ayant changé son
+    //                  mot de passe mais sans connexion depuis >= 6 mois ;
+    //   'active'     — membre ayant changé son mot de passe (et connecté
+    //                  depuis moins de 6 mois) ;
+    //   'registered' — membre inscrit depuis < 1 mois sans avoir encore
+    //                  changé son mot de passe.
+    status: computeUserStatus(row),
+    // Volume DB : octets stockés en base pour ce compte (tables de
+    // collection, pg_column_size) + quota alloué + pourcentage utilisé
+    // (colonne « Volume DB » de la page admin — ex. 0.8 -> « 0,8 % »).
+    dbStorageBytes: Number(row.db_storage_bytes || 0),
+    storageQuotaBytes: Number(row.storage_quota_bytes || 0),
+    storagePercent: computeStoragePercent(row.db_storage_bytes, row.storage_quota_bytes),
   };
+}
+
+// ------------------------------------------------------------
+// Volume DB (colonne « Volume DB » de la page admin) : octets stockés en
+// base pour un compte / quota alloué.
+//   - octets : pg_column_size des lignes des tables de collection liées à
+//     l'utilisateur via user_id (vinyls, comics, video_games,
+//     books_magazines, tabletop_games, movies_series) ;
+//   - quota  : users.storage_quota_bytes si défini explicitement, sinon la
+//     valeur par défaut par utilisateur (env USER_STORAGE_QUOTA_MB, défaut
+//     100 Mo). Quota nul/négatif -> le pourcentage est calculé à 0 %
+//     (jamais de division par zéro, cf. computeStoragePercent).
+// ------------------------------------------------------------
+const DEFAULT_USER_STORAGE_QUOTA_BYTES = env.userStorageQuotaMb * 1024 * 1024;
+
+/**
+ * Enrichit chaque ligne users du SELECT admin avec db_storage_bytes /
+ * storage_quota_bytes (une seule requête groupée par user_id — jamais de
+ * N+1). Toute table de collection absente (base très ancienne) est ignorée
+ * proprement : le volume reste calculé sur les tables présentes.
+ */
+async function attachDbStorage(rows) {
+  if (!rows || rows.length === 0) return rows;
+  const ids = rows.map((r) => Number(r.id));
+  const tables = [
+    'vinyls',
+    'comics',
+    'video_games',
+    'books_magazines',
+    'tabletop_games',
+    'movies_series',
+  ];
+  const parts = [];
+  for (const table of tables) {
+    try {
+      const { rows: exists } = await query(
+        `SELECT to_regclass('public.${table}') AS reg`
+      );
+      if (!exists[0] || !exists[0].reg) continue; // table absente : ignorée
+      parts.push(
+        `(SELECT COALESCE(SUM(pg_column_size(t.*)), 0) FROM ${table} t WHERE t.user_id = u.id)`
+      );
+    } catch (_) {
+      /* table illisible : ignorée (jamais d'échec de la liste admin) */
+    }
+  }
+  if (parts.length === 0) parts.push('0');
+
+  const { rows: usageRows } = await query(
+    `SELECT u.id, ${parts.join(' + ')}::bigint AS db_storage_bytes
+     FROM users u WHERE u.id = ANY($1::bigint[])`,
+    [ids]
+  );
+  const usageById = new Map(usageRows.map((r) => [Number(r.id), Number(r.db_storage_bytes || 0)]));
+  for (const row of rows) {
+    row.db_storage_bytes = usageById.get(Number(row.id)) || 0;
+    // Quota alloué : valeur explicite du compte, sinon défaut par utilisateur.
+    const explicit = Number(row.storage_quota_bytes);
+    row.storage_quota_bytes =
+      Number.isFinite(explicit) && explicit > 0 ? explicit : DEFAULT_USER_STORAGE_QUOTA_BYTES;
+  }
+  return rows;
 }
 
 const BASE_SELECT = `
@@ -69,9 +163,8 @@ const BASE_SELECT = `
          u.bio, u.is_public, u.share_vinyls, u.share_comics, u.is_active,
          u.must_change_password, u.totp_enabled, u.is_donor,
          u.avatar_url, u.language, u.theme, u.gender, u.birth_date, u.address, u.country,
-         u.created_at,
-         (SELECT COUNT(*) FROM vinyls v WHERE v.user_id = u.id)::int AS vinyl_count,
-         (SELECT COUNT(*) FROM comics c WHERE c.user_id = u.id)::int AS comic_count
+         u.created_at, u.last_login_at, u.password_changed_at, u.storage_quota_bytes,
+         (SELECT COUNT(*) FROM vinyls v WHERE v.user_id = u.id)::int AS vinyl_count
   FROM users u`;
 
 // Règle de mot de passe assouplie : longueur minimale (8) + TOUS les
@@ -293,6 +386,19 @@ async function resolvePasswordChange(userId, currentPassword, newPassword) {
 async function listUsers(req, res, next) {
   try {
     const { rows } = await query(`${BASE_SELECT} ORDER BY u.created_at ASC`);
+    // Volume DB par compte (octets stockés + quota alloué) — colonne « Volume DB ».
+    await attachDbStorage(rows);
+    // VÉRIFICATION DU STATUT (colonne « Statut » de la page admin) : trace en
+    // console, pour CHAQUE compte, le statut calculé ET la raison exacte qui
+    // l'a produit (règle appliquée + dates utilisées). Permet de vérifier en
+    // production que Lenny / Christel (mot de passe changé + activité récente,
+    // last_login_at NULL) sont bien « Actif » et non « Inactif ». Non bloquant.
+    for (const row of rows) {
+      const { status, reason } = explainUserStatus(row);
+      console.log(
+        `[users] statut ${row.login} (${row.id}) -> ${status} :: ${reason}`
+      );
+    }
     return res.json({ users: rows.map(mapUser) });
   } catch (err) {
     return next(err);
@@ -301,12 +407,25 @@ async function listUsers(req, res, next) {
 
 /**
  * GET /api/users/me — profil courant (compteurs de disques / BD inclus).
+ * Impersonation : si la session porte la claim `impersonatedBy` (JWT délivré
+ * par POST /api/admin/impersonate/:userId), le profil renvoyé est celui de la
+ * CIBLE, enrichi de `impersonatedBy` ({ id, login } de l'admin d'origine) et
+ * `isImpersonating: true` — c'est CET endpoint que le frontend appelle au
+ * bootstrap (api.users.me) : la bannière « Impersonation en cours » s'affiche
+ * donc dès le rechargement de page.
  */
 async function getMe(req, res, next) {
   try {
     const { rows } = await query(`${BASE_SELECT} WHERE u.id = $1`, [req.user.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable.' });
-    return res.json({ user: mapUser(rows[0]) });
+    // Volume DB du compte courant (mêmes colonnes que la liste admin).
+    await attachDbStorage(rows);
+    const user = mapUser(rows[0]);
+    if (req.impersonatedBy) {
+      user.impersonatedBy = req.impersonatedBy;
+      user.isImpersonating = true;
+    }
+    return res.json({ user });
   } catch (err) {
     return next(err);
   }
@@ -368,7 +487,7 @@ async function createUser(req, res, next) {
     const uploadedAvatar = getUploadedAvatarFile(req);
     let avatarUrl = null;
     if (uploadedAvatar) {
-      // ⚙ CONVERSION WEBP : l'avatar est converti en WebP (qualité 82, max
+      // ⚙ CONVERSION WEBP : l'avatar est converti en WebP (qualité 85, max
       // 1000×1000 px) avant stockage — seul le format compressé reste sur le
       // volume. En cas d'échec de conversion, convertFileToWebP renvoie le
       // chemin d'origine (repli : l'image n'est jamais perdue). On MUTER

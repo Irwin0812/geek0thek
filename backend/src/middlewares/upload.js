@@ -25,12 +25,20 @@ const ALLOWED_MIME = {
 // - <upload>/comics/   : couvertures de BD
 // - <upload>/artists/  : photos / logos d'artistes (entité Artiste)
 // - <upload>/series/   : images / logos de séries (entité Série — tomes BD)
+// - <upload>/games/    : couvertures de jeux vidéo (module /api/games)
+// - <upload>/books/    : couvertures de livres & magazines (module /api/books-magazines)
+// - <upload>/tabletop/ : couvertures de jeux de rôle / plateaux (module /api/tabletop)
+// - <upload>/movies/   : couvertures de films & séries (module /api/movies)
 // - <upload>/avatars/  : images de profil des utilisateurs
 fs.mkdirSync(env.uploadDir, { recursive: true });
 fs.mkdirSync(path.join(env.uploadDir, 'vinyls'), { recursive: true });
 fs.mkdirSync(env.comicUploadDir, { recursive: true });
 fs.mkdirSync(env.artistUploadDir, { recursive: true });
 fs.mkdirSync(env.seriesUploadDir, { recursive: true });
+fs.mkdirSync(env.gameUploadDir, { recursive: true });
+fs.mkdirSync(env.bookUploadDir, { recursive: true });
+fs.mkdirSync(env.tabletopUploadDir, { recursive: true });
+fs.mkdirSync(env.movieUploadDir, { recursive: true });
 const avatarUploadDir = path.join(env.uploadDir, 'avatars');
 fs.mkdirSync(avatarUploadDir, { recursive: true });
 
@@ -38,6 +46,7 @@ const storage = multer.diskStorage({
   // Redirection automatique vers le sous-dossier correspondant à la route /
   // au CHAMP du formulaire multipart :
   //   /api/comics/*        -> comics/    (couvertures de BD)
+  //   /api/games/*         -> games/     (couvertures de jeux vidéo)
   //   /api/users/**        -> avatars/   (images de profil)
   //   champ "artistImage"  -> artists/   (photo / logo de l'entité Artiste —
   //                                       formulaire « Ajouter / Modifier un
@@ -63,6 +72,28 @@ const storage = multer.diskStorage({
       return cb(null, avatarUploadDir);
     }
     const isComics = /\/comics(\/|$)/.test(baseUrl);
+    // Routes jeux vidéo (montées sur /api/games) : couvertures dans games/
+    const isGames = /\/games(\/|$)/.test(baseUrl);
+    if (isGames) {
+      return cb(null, env.gameUploadDir);
+    }
+    // Routes livres & magazines (montées sur /api/books-magazines) :
+    // couvertures dans books/
+    const isBooks = /\/books-magazines(\/|$)/.test(baseUrl);
+    if (isBooks) {
+      return cb(null, env.bookUploadDir);
+    }
+    // Routes jeux de rôle / plateaux (montées sur /api/tabletop) :
+    // couvertures dans tabletop/
+    const isTabletop = /\/tabletop(\/|$)/.test(baseUrl);
+    if (isTabletop) {
+      return cb(null, env.tabletopUploadDir);
+    }
+    // Routes films & séries (montées sur /api/movies) : couvertures dans movies/
+    const isMovies = /\/movies(\/|$)/.test(baseUrl);
+    if (isMovies) {
+      return cb(null, env.movieUploadDir);
+    }
     return cb(null, isComics ? env.comicUploadDir : path.join(env.uploadDir, 'vinyls'));
   },
   filename: (req, file, cb) => {

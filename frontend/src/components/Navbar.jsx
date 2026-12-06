@@ -10,23 +10,40 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import i18n, { SUPPORTED_LANGUAGES } from '../i18n/i18n.js'
 import { useAuth } from '../App'
-import { ChevronDown, ArrowLeftRight } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, Lock } from 'lucide-react'
 import { api, saveSession } from '../services/api.js'
 import Avatar from './Avatar.jsx'
 import ExportImportModal from './ExportImportModal.jsx'
+import ImpersonateModal from './ImpersonateModal.jsx'
+import ImpersonationBanner from './ImpersonationBanner.jsx'
+import MaskIcon from './MaskIcon.jsx'
 import { CheckIcon, GlobeIcon } from './icons.jsx'
 import FlagIcon from './FlagIcon.jsx'
 import ThemeIcon from './ThemeIcon.jsx'
 import { useDismiss, useHoverClose } from './hooks.js'
 import { getAppliedTheme, isKnownTheme, switchTheme, THEMES } from '../services/theme.js'
 
-/* « Autres Collections » — emplace structurellement prêt à accueillir les
-   futurs types de collections (jeux, livres, figurines…). Pour ajouter un
-   type : compléter la constante ci-dessous avec { id, to, label } ET créer
-   sa route dans App.jsx. Tant que la liste est vide, le panneau (desktop et
-   mobile) affiche automatiquement le placeholder « à venir »
-   (clé i18n navbar.otherCollectionsEmpty). */
-const OTHER_COLLECTIONS = []
+/* Menus déroulants de collections — structure prête pour les futurs types.
+   Chaque entrée : { id, to, labelKey, soon }.
+   - `soon: true`  → élément « Prochainement » : désactivé (non cliquable),
+                     badge verrouillé (clé i18n dashboard.soonTitle — même
+                     libellé que les tuiles « à venir » du tableau de bord).
+   - `soon: false` → lien actif vers sa route (déjà créée dans App.jsx). */
+const LIBRARY_ITEMS = [
+  { id: 'comics', to: '/comics', labelKey: 'navbar.myComics', soon: false },
+  { id: 'books', to: '/livres-magazines', labelKey: 'navbar.myBooks', soon: false },
+]
+const GAME_ITEMS = [
+  { id: 'video-games', to: '/jeux-video', labelKey: 'navbar.myGames', soon: false },
+  { id: 'board-games', to: '/jeux-plateau-jdr', labelKey: 'navbar.myBoardGames', soon: false },
+]
+/* Menu « Médiathèques » : remplace l'ancien lien standalone « Mes Disques » —
+   positionné entre « Tableau de bord » et « Bibliothèques », il regroupe les
+   deux médiathèques (disques + films / séries). */
+const MEDIA_ITEMS = [
+  { id: 'vinyls', to: '/collection', labelKey: 'navbar.myVinyls', soon: false },
+  { id: 'movies', to: '/films-series', labelKey: 'navbar.myMovies', soon: false },
+]
 
 /* Base commune des liens de la barre principale (NavLink actif ou non) et
    du bouton qui ouvre « Autres Collections ». */
@@ -44,6 +61,12 @@ const linkClass = ({ isActive }) =>
 const menuItemCls =
   'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-left text-slate-300 transition hover:bg-night-700/60 hover:text-white'
 
+/* Élément « Prochainement » des menus Bibliothèques / Ludothèques :
+   désactivé (non cliquable) + badge verrouillé — même allure que les
+   options « à venir » du menu « Ajouter un média » (Dashboard). */
+const dropdownItemCls =
+  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition'
+
 /* Rangée cliquable de bascule du dropdown utilisateur (« Thème », « Langue »)
    : elle ouvre un sous-menu indenté juste en dessous (état subMenu). */
 const subToggleCls = (open) =>
@@ -53,7 +76,7 @@ const subToggleCls = (open) =>
 
 export default function Navbar() {
   const { t } = useTranslation()
-  const { user, isAdmin, logout } = useAuth()
+  const { user, isAdmin, logout, impersonate, stopImpersonate } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -61,15 +84,26 @@ export default function Navbar() {
   // sous la barre. (Le profil / la langue / le thème passent désormais par
   // le menu déroulant de l'avatar, toujours visible.)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [mobileOthersOpen, setMobileOthersOpen] = useState(false)
+  const [mobileLibsOpen, setMobileLibsOpen] = useState(false)
+  const [mobileGamesOpen, setMobileGamesOpen] = useState(false)
+  const [mobileMediaOpen, setMobileMediaOpen] = useState(false)
 
-  /* Menu déroulant « Autres Collections » : prêt pour les futurs types —
-     placeholder vide aujourd'hui (constante OTHER_COLLECTIONS). */
-  const [othersOpen, setOthersOpen] = useState(false)
-  const othersRef = useDismiss(othersOpen, () => setOthersOpen(false))
-  /* Survol STABLE du panneau « Autres Collections » : délai 200 ms annulé à
-     toute ré-entrée dans la zone (bouton + panneau) — cf. useHoverClose. */
-  const othersHover = useHoverClose(() => setOthersOpen(false))
+  /* Menu déroulant « Médiathèques » (Mes Disques / Mes Films-Séries). */
+  const [mediaOpen, setMediaOpen] = useState(false)
+  const mediaRef = useDismiss(mediaOpen, () => setMediaOpen(false))
+  const mediaHover = useHoverClose(() => setMediaOpen(false))
+
+  /* Menu déroulant « Bibliothèques » (Mes BD / Mes Livres-Magazines). */
+  const [libsOpen, setLibsOpen] = useState(false)
+  const libsRef = useDismiss(libsOpen, () => setLibsOpen(false))
+  /* Survol STABLE du panneau : délai 200 ms annulé à toute ré-entrée dans la
+     zone (bouton + panneau) — cf. useHoverClose. */
+  const libsHover = useHoverClose(() => setLibsOpen(false))
+
+  /* Menu déroulant « Ludothèques » (Mes Jeux Vidéo / Mes Jeux de Rôle-Plateau). */
+  const [gamesOpen, setGamesOpen] = useState(false)
+  const gamesRef = useDismiss(gamesOpen, () => setGamesOpen(false))
+  const gamesHover = useHoverClose(() => setGamesOpen(false))
 
   /* Menu déroulant de l'utilisateur (déclencheur : avatar + nom + chevron).
      Contenu, en ordre :
@@ -84,6 +118,10 @@ export default function Navbar() {
          - « Bibliothèques partagées » → /partages : gestion des autorisations
                             d'accès en consultation (lecture seule) à sa
                             collection pour les autres utilisateurs
+          - « Exporter / Importer » -> boîte de dialogue modale (ExportImportModal)
+                             : sauvegarde & migration de la bibliothèque
+                             (export/import JSON complet + export/import CSV
+                             avec mapping des colonnes)
          - « Déconnexion »  → tout en bas.
      Fermeture au clic extérieur / touche Échap via useDismiss — la ref est
      posée sur le conteneur englobant déclencheur + panneau (sous-menus
@@ -111,11 +149,17 @@ export default function Navbar() {
   const [langBusy, setLangBusy] = useState(false)
   const [themeSaving, setThemeSaving] = useState(false)
 
-  /* Modale « Exporter / Importer » (menu du profil) : sauvegarde / migration
-     de la collection en JSON (complet + relationnel) et CSV (par bibliothèque,
-     avec correspondance des colonnes à l'import). Rendue au niveau du Navbar
-     (toujours montée tant que l'utilisateur est connecté). */
+  /* Boîte de dialogue « Exporter / Importer » (sauvegarde & migration de la
+     bibliothèque : export/import JSON complet + export/import CSV avec
+     mapping des colonnes) — ouverte depuis le menu déroulant de l'avatar. */
   const [exportImportOpen, setExportImportOpen] = useState(false)
+
+  /* Boîte de dialogue « Incarner un utilisateur » (admin uniquement) :
+     choix du compte à impersoner — ouverte depuis le menu déroulant de
+     l'avatar. Le clic sur un compte appelle POST /api/admin/impersonate/:id,
+     puis impersonate({ token, user }) applique le JWT de la cible à la
+     session (les collections se rechargent via le remontage du <main>). */
+  const [impersonateOpen, setImpersonateOpen] = useState(false)
 
   /* Utilisateur courant tenu en ref : les handlers async (changement de
      langue / thème) ne lisent jamais une closure périmée. */
@@ -221,12 +265,18 @@ export default function Navbar() {
   // « Utilisateurs », ou arrière/avant du navigateur.
   useEffect(() => {
     setUserMenuOpen(false)
-    setOthersOpen(false)
+    setMediaOpen(false)
+    setLibsOpen(false)
+    setGamesOpen(false)
   }, [location.pathname])
 
-  // Le menu mobile refermé renferme aussi sa liste « Autres Collections ».
+  // Le menu mobile refermé renferme aussi ses listes Médiathèques / Bibliothèques / Ludothèques.
   useEffect(() => {
-    if (!menuOpen) setMobileOthersOpen(false)
+    if (!menuOpen) {
+      setMobileMediaOpen(false)
+      setMobileLibsOpen(false)
+      setMobileGamesOpen(false)
+    }
   }, [menuOpen])
 
   const handleLogout = () => {
@@ -243,15 +293,68 @@ export default function Navbar() {
   const currentLang = i18n.resolvedLanguage || i18n.language
   const activeLang = SUPPORTED_LANGUAGES.find((l) => l.code === currentLang)
 
+  /* Élément d'un menu déroulant de collection (Bibliothèques / Ludothèques) :
+     lien actif (NavLink, état actif = fond night-700 + texte or) ou élément
+     « Prochainement » désactivé avec badge verrouillé — même allure que les
+     options « à venir » du menu « Ajouter un média » (Dashboard). */
+  const renderDropdownItem = (item, close) => {
+    if (item.soon) {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          disabled
+          title={t('dashboard.soonTitle')}
+          className={`${dropdownItemCls} cursor-not-allowed text-slate-500 hover:bg-transparent`}
+        >
+          <span className="truncate">{t(item.labelKey)}</span>
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-black shadow-sm">
+            <Lock size={9} aria-hidden="true" />
+            {t('dashboard.soonTitle')}
+          </span>
+        </button>
+      )
+    }
+    return (
+      <NavLink
+        key={item.id}
+        to={item.to}
+        role="menuitem"
+        onClick={() => close()}
+        className={({ isActive }) =>
+          `${dropdownItemCls} ${isActive ? 'bg-night-700 text-gold-300' : linkCls}`
+        }
+      >
+        {t(item.labelKey)}
+      </NavLink>
+    )
+  }
+
   // cb-navbar : accroche de la charte « Comic Books » (thèmes/comic-books.css)
   // — barre jaune/rouge/cyan, lettrage Bangers, boutons harmonisés au message
   // de bienvenue. Inerte ailleurs (aucune règle ne cible .cb-navbar).
   return (
     <header className="cb-navbar sticky top-0 z-40 border-b border-night-700/70 bg-night-950/85 backdrop-blur">
+      {/* BANNIÈRE D'IMPERSONATION : affichée UNIQUEMENT quand la session
+          courante porte la claim `impersonatedBy` (user.isImpersonating) —
+          au-dessus de la barre, dans le même header sticky (elle reste donc
+          visible au défilement). Le bouton « Quitter » appelle
+          stopImpersonate() : JWT normal renvoyé par le backend + retour à
+          l'identité de l'admin. */}
+      {user?.isImpersonating && user.impersonatedBy && (
+        <ImpersonationBanner
+          impersonatedBy={user.impersonatedBy}
+          onQuit={({ token, user: adminUser }) => stopImpersonate({ token, user: adminUser })}
+        />
+      )}
       {/* BLOC DE NAVIGATION PRINCIPAL RECENTRÉ dans le header :
-          LOGO → « Tableau de bord » / « Mes Disques » / « Mes BD » /
-          « Autres Collections » → MENU UTILISATEUR (avatar, à droite).
+          LOGO → « Tableau de bord » / « Médiathèques » / « Bibliothèques » /
+          « Ludothèques » → MENU UTILISATEUR (avatar, à droite).
           h-24 (anc. h-20) : barre encore légèrement plus haute pour le confort. */}
+      {/* Barre compacte sous lg (mobile / tablette) : hauteur réduite (h-16),
+          espacements resserrés et logo raccourci — les liens passent par le
+          menu ☰ (drawer) pour ne jamais se chevaucher ni déborder. */}
       <div className="w-full px-4 h-16 lg:h-24 flex items-center justify-center gap-2 lg:gap-4">
         <div className="flex min-w-0 max-w-full items-center gap-2 lg:gap-4">
           {/* --- Logo --- */}
@@ -265,23 +368,55 @@ export default function Navbar() {
               <span className="cb-logo block font-extrabold tracking-wide text-white">
                 GEEK<span className="text-gold-400">0THEK</span>
               </span>
+              {/* Sous-titre « Collections » : masqué sous lg (barre compacte). */}
               <span className="hidden lg:block text-[10px] font-semibold uppercase tracking-[0.2em] text-white">
                 {t('navbar.collections')}
               </span>
             </span>
           </Link>
 
-          {/* --- Liens principaux (masqués sur mobile : menu ☰ sous la barre) --- */}
+          {/* --- Liens principaux (masqués sous lg : menu ☰ / drawer sous la barre) --- */}
           <nav className="hidden lg:flex items-center gap-1">
             <NavLink to="/" end className={linkClass}>{t('navbar.dashboard')}</NavLink>
-            <NavLink to="/collection" className={linkClass}>{t('navbar.myVinyls')}</NavLink>
-            <NavLink to="/comics" className={linkClass}>{t('navbar.myComics')}</NavLink>
 
-            {/* « Autres Collections » : déroulant PRÊT pour les futurs types
-                de collections. Aucune entrée aujourd'hui → placeholder
-                « à venir » (le map ci-dessous active directement la liste
-                dès qu'OTHER_COLLECTIONS sera renseignée). */}
-            {/* Survol : fermeture ANIMÉE via useHoverClose (état React + délai
+            {/* « Médiathèques » : déroulant (Mes Disques / Mes Films-Séries) —
+                à gauche de « Bibliothèques », remplace l'ancien lien standalone
+                « Mes Disques ». Même mécanique que les autres menus : clic +
+                survol STABLE via useHoverClose (délai 200 ms annulé à la
+                ré-entrée), fermeture au clic extérieur / Échap via useDismiss. */}
+            <div
+              className="relative"
+              ref={mediaRef}
+              onMouseEnter={mediaHover.onMouseEnter}
+              onMouseLeave={mediaHover.onMouseLeave}
+            >
+              <button
+                type="button"
+                onClick={() => setMediaOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={mediaOpen}
+                className={`${linkBase} ${linkCls}`}
+              >
+                {t('navbar.mediaLibraries')}
+                <span
+                  aria-hidden="true"
+                  className={`ml-1.5 text-xs transition-transform duration-200 ${mediaOpen ? 'rotate-180' : ''}`}
+                >
+                  ▾
+                </span>
+              </button>
+              {mediaOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-2rem)] card !p-1.5 !bg-[var(--navbar-dropdown-bg)] shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']"
+                >
+                  {MEDIA_ITEMS.map((item) => renderDropdownItem(item, () => setMediaOpen(false)))}
+                </div>
+              )}
+            </div>
+
+            {/* « Bibliothèques » : déroulant (Mes BD / Mes Livres-Magazines).
+                Survol : fermeture ANIMÉE via useHoverClose (état React + délai
                 200 ms, annulé dès la ré-entrée) au lieu d'un onMouseLeave brut
                 qui refermait au moindre micro-mouvement de la souris — OU ne se
                 refermait jamais (bloqué ouvert). La zone englobée = bouton +
@@ -290,21 +425,21 @@ export default function Navbar() {
                 espace mt-1.5, et le délai absorbe le reste. */}
             <div
               className="relative"
-              ref={othersRef}
-              onMouseEnter={othersHover.onMouseEnter}
-              onMouseLeave={othersHover.onMouseLeave}
+              ref={libsRef}
+              onMouseEnter={libsHover.onMouseEnter}
+              onMouseLeave={libsHover.onMouseLeave}
             >
               <button
                 type="button"
-                onClick={() => setOthersOpen((v) => !v)}
+                onClick={() => setLibsOpen((v) => !v)}
                 aria-haspopup="menu"
-                aria-expanded={othersOpen}
+                aria-expanded={libsOpen}
                 className={`${linkBase} ${linkCls}`}
               >
-                {t('navbar.otherCollections')}
+                {t('navbar.libraries')}
                 <span
                   aria-hidden="true"
-                  className={`ml-1.5 text-xs transition-transform duration-200 ${othersOpen ? 'rotate-180' : ''}`}
+                  className={`ml-1.5 text-xs transition-transform duration-200 ${libsOpen ? 'rotate-180' : ''}`}
                 >
                   ▾
                 </span>
@@ -314,28 +449,44 @@ export default function Navbar() {
                   dans comic-books.css) ; sans lui, il passait sous la ligne.
                   avant:absolute -top-1.5 h-1.5 : strip transparent qui comble
                   la marge mt-1.5 (zone de survol continue pour onMouseLeave). */}
-              {othersOpen && (
+              {libsOpen && (
                 <div
                   role="menu"
-                  className="absolute left-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-2rem)] card !p-1.5 shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']"
+                  className="absolute left-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-2rem)] card !p-1.5 !bg-[var(--navbar-dropdown-bg)] shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']"
                 >
-                  {OTHER_COLLECTIONS.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-slate-500">
-                      {t('navbar.otherCollectionsEmpty')}
-                    </p>
-                  ) : (
-                    OTHER_COLLECTIONS.map((c) => (
-                      <Link
-                        key={c.id}
-                        to={c.to}
-                        role="menuitem"
-                        onClick={() => setOthersOpen(false)}
-                        className={menuItemCls}
-                      >
-                        {c.label}
-                      </Link>
-                    ))
-                  )}
+                  {LIBRARY_ITEMS.map((item) => renderDropdownItem(item, () => setLibsOpen(false)))}
+                </div>
+              )}
+            </div>
+
+            {/* « Ludothèques » : déroulant (Mes Jeux Vidéo / Mes Jeux de Rôle-Plateau). */}
+            <div
+              className="relative"
+              ref={gamesRef}
+              onMouseEnter={gamesHover.onMouseEnter}
+              onMouseLeave={gamesHover.onMouseLeave}
+            >
+              <button
+                type="button"
+                onClick={() => setGamesOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={gamesOpen}
+                className={`${linkBase} ${linkCls}`}
+              >
+                {t('navbar.gameLibraries')}
+                <span
+                  aria-hidden="true"
+                  className={`ml-1.5 text-xs transition-transform duration-200 ${gamesOpen ? 'rotate-180' : ''}`}
+                >
+                  ▾
+                </span>
+              </button>
+              {gamesOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-0 top-full z-50 mt-1.5 w-64 max-w-[calc(100vw-2rem)] card !p-1.5 !bg-[var(--navbar-dropdown-bg)] shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']"
+                >
+                  {GAME_ITEMS.map((item) => renderDropdownItem(item, () => setGamesOpen(false)))}
                 </div>
               )}
             </div>
@@ -394,7 +545,7 @@ export default function Navbar() {
                   dans la zone de survol (avec le délai useHoverClose, aucun
                   clignotement open/close sur les micro-mouvements). --- */}
               {userMenuOpen && (
-                <div className="absolute top-full right-0 z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] card !p-1.5 shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']">
+                <div className="absolute top-full right-0 z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] card !p-1.5 !bg-[var(--navbar-dropdown-bg)] shadow-2xl shadow-black/50 before:absolute before:-top-1.5 before:left-0 before:h-1.5 before:w-full before:content-['']">
                   {/* En-tête du menu : avatar, nom et rôle de l'utilisateur
                       connecté (conservés depuis la barre de navigation). */}
                   <div className="flex items-center gap-3 px-4 py-3">
@@ -417,22 +568,6 @@ export default function Navbar() {
                     <Link to="/profil" className={menuItemCls} title={t('navbar.editProfileTitle')}>
                       {t('navbar.myProfile')}
                     </Link>
-                  </div>
-
-                  {/* « Exporter / Importer » : sauvegarde / migration de la
-                      collection (JSON complet + relationnel, CSV par
-                      bibliothèque avec correspondance des colonnes) — ouvre
-                      la modale dédiée (rendue en bas du Navbar). */}
-                  <div className="px-1.5">
-                    <button
-                      type="button"
-                      onClick={() => { setUserMenuOpen(false); setExportImportOpen(true) }}
-                      className={`w-full ${menuItemCls}`}
-                      title={t('navbar.exportImportTitle')}
-                    >
-                      <ArrowLeftRight size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
-                      {t('navbar.exportImport')}
-                    </button>
                   </div>
 
                   {/* « Thème » : rangée de bascule → SOUS-MENU indenté listant les
@@ -481,7 +616,7 @@ export default function Navbar() {
                               onClick={() => handleThemeChange(th.id)}
                               disabled={themeSaving}
                               aria-pressed={active}
-                              title={`${th.label}${th.id === 'dark' ? ` (${t('navbar.themeDefault')})` : ''}`}
+                              title={th.label}
                               className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition disabled:opacity-60 ${
                                 active
                                   /* Élément ACTIF : fond clair contrasté (jaune vif) +
@@ -503,7 +638,6 @@ export default function Navbar() {
                                  className={`shrink-0 ${active ? 'text-slate-950' : 'text-slate-300'}`}
                                />
                               {th.label}
-                              {th.id === 'dark' ? ` (${t('navbar.themeDefault')})` : ''}
                               {active && <CheckIcon size={12} className="ml-auto shrink-0 text-slate-950" />}
                             </button>
                           )
@@ -598,6 +732,21 @@ export default function Navbar() {
                       >
                         {t('navbar.users')}
                       </button>
+                      {/* « Incarner un utilisateur » : réservé aux administrateurs
+                          ET masqué pendant une impersonation en cours (pas
+                          d'impersonation imbriquée — le backend refuserait avec
+                          un 409 ; la bannière propose « Quitter » à la place).
+                          Icône masque + libellé i18n. */}
+                      {!user.isImpersonating && (
+                        <button
+                          type="button"
+                          onClick={() => { setUserMenuOpen(false); setImpersonateOpen(true) }}
+                          className={`w-full ${menuItemCls}`}
+                        >
+                          <MaskIcon size={16} className="shrink-0 text-gold-300" />
+                          {t('navbar.impersonateUser')}
+                        </button>
+                      )}
                     </>
                   )}
 
@@ -612,6 +761,19 @@ export default function Navbar() {
                     className={`w-full ${menuItemCls}`}
                   >
                     {t('navbar.sharedLibraries')}
+                  </button>
+
+                  {/* « Exporter / Importer » : sauvegarde & migration de la
+                      bibliothèque (export/import JSON complet + export/import
+                      CSV avec mapping des colonnes) — ouvre la boîte de
+                      dialogue modale ExportImportModal. */}
+                  <button
+                    type="button"
+                    onClick={() => { setUserMenuOpen(false); setExportImportOpen(true) }}
+                    className={`w-full ${menuItemCls}`}
+                  >
+                    <ArrowLeftRight size={16} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-gold-300" />
+                    {t('navbar.exportImport')}
                   </button>
 
                   {/* « Déconnexion » : tout en bas du menu. */}
@@ -642,54 +804,181 @@ export default function Navbar() {
       </div>
 
       {menuOpen && (
-        <nav className="lg:hidden border-t border-night-700/70 px-4 py-3 flex flex-col gap-1 bg-night-900/95">
+        <nav className="lg:hidden border-t border-night-700/70 px-4 py-3 flex flex-col gap-1 !bg-[var(--navbar-mobile-menu-bg)]">
           <NavLink to="/" end className={linkClass}>{t('navbar.dashboard')}</NavLink>
-          <NavLink to="/collection" className={linkClass}>{t('navbar.myVinyls')}</NavLink>
-          <NavLink to="/comics" className={linkClass}>{t('navbar.myComics')}</NavLink>
 
-          {/* « Autres Collections » : même structure prête pour les futurs
-              types, ici dépliée en ligne (pas de panneau flottant sur mobile). */}
+          {/* « Médiathèques » : accordéon déplié en ligne (Mes Disques /
+              Mes Films-Séries) — à gauche de « Bibliothèques ». */}
           <button
             type="button"
-            onClick={() => setMobileOthersOpen((v) => !v)}
-            aria-expanded={mobileOthersOpen}
+            onClick={() => setMobileMediaOpen((v) => !v)}
+            aria-expanded={mobileMediaOpen}
             className={`${linkBase} text-left ${linkCls}`}
           >
             <span className="flex items-center justify-between gap-2">
-              {t('navbar.otherCollections')}
+              {t('navbar.mediaLibraries')}
               <span
                 aria-hidden="true"
-                className={`text-xs transition-transform duration-200 ${mobileOthersOpen ? 'rotate-180' : ''}`}
+                className={`text-xs transition-transform duration-200 ${mobileMediaOpen ? 'rotate-180' : ''}`}
               >
                 ▾
               </span>
             </span>
           </button>
-          {mobileOthersOpen && (
+          {mobileMediaOpen && (
             <div className="flex flex-col gap-1 pb-1">
-              {OTHER_COLLECTIONS.length === 0 ? (
-                <p className="text-xs text-slate-500">{t('navbar.otherCollectionsEmpty')}</p>
-              ) : (
-                OTHER_COLLECTIONS.map((c) => (
-                  <Link
-                    key={c.id}
-                    to={c.to}
-                    onClick={() => setMenuOpen(false)}
-                    className={`${linkBase} text-left ${linkCls}`}
+              {MEDIA_ITEMS.map((item) =>
+                item.soon ? (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled
+                    title={t('dashboard.soonTitle')}
+                    className={`${linkBase} flex w-full items-center gap-2 text-left cursor-not-allowed text-slate-500 hover:bg-transparent`}
                   >
-                    {c.label}
-                  </Link>
-                ))
+                    <span className="truncate">{t(item.labelKey)}</span>
+                    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-black shadow-sm">
+                      <Lock size={9} aria-hidden="true" />
+                      {t('dashboard.soonTitle')}
+                    </span>
+                  </button>
+                ) : (
+                  <NavLink
+                    key={item.id}
+                    to={item.to}
+                    onClick={() => setMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `${linkBase} text-left ${isActive ? 'bg-night-700 text-gold-300' : linkCls}`
+                    }
+                  >
+                    {t(item.labelKey)}
+                  </NavLink>
+                )
+              )}
+            </div>
+          )}
+
+          {/* « Bibliothèques » : accordéon déplié en ligne (pas de panneau
+              flottant sur mobile). */}
+          <button
+            type="button"
+            onClick={() => setMobileLibsOpen((v) => !v)}
+            aria-expanded={mobileLibsOpen}
+            className={`${linkBase} text-left ${linkCls}`}
+          >
+            <span className="flex items-center justify-between gap-2">
+              {t('navbar.libraries')}
+              <span
+                aria-hidden="true"
+                className={`text-xs transition-transform duration-200 ${mobileLibsOpen ? 'rotate-180' : ''}`}
+              >
+                ▾
+              </span>
+            </span>
+          </button>
+          {mobileLibsOpen && (
+            <div className="flex flex-col gap-1 pb-1">
+              {LIBRARY_ITEMS.map((item) =>
+                item.soon ? (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled
+                    title={t('dashboard.soonTitle')}
+                    className={`${linkBase} flex w-full items-center gap-2 text-left cursor-not-allowed text-slate-500 hover:bg-transparent`}
+                  >
+                    <span className="truncate">{t(item.labelKey)}</span>
+                    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-black shadow-sm">
+                      <Lock size={9} aria-hidden="true" />
+                      {t('dashboard.soonTitle')}
+                    </span>
+                  </button>
+                ) : (
+                  <NavLink
+                    key={item.id}
+                    to={item.to}
+                    onClick={() => setMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `${linkBase} text-left ${isActive ? 'bg-night-700 text-gold-300' : linkCls}`
+                    }
+                  >
+                    {t(item.labelKey)}
+                  </NavLink>
+                )
+              )}
+            </div>
+          )}
+
+          {/* « Ludothèques » : accordéon déplié en ligne. */}
+          <button
+            type="button"
+            onClick={() => setMobileGamesOpen((v) => !v)}
+            aria-expanded={mobileGamesOpen}
+            className={`${linkBase} text-left ${linkCls}`}
+          >
+            <span className="flex items-center justify-between gap-2">
+              {t('navbar.gameLibraries')}
+              <span
+                aria-hidden="true"
+                className={`text-xs transition-transform duration-200 ${mobileGamesOpen ? 'rotate-180' : ''}`}
+              >
+                ▾
+              </span>
+            </span>
+          </button>
+          {mobileGamesOpen && (
+            <div className="flex flex-col gap-1 pb-1">
+              {GAME_ITEMS.map((item) =>
+                item.soon ? (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled
+                    title={t('dashboard.soonTitle')}
+                    className={`${linkBase} flex w-full items-center gap-2 text-left cursor-not-allowed text-slate-500 hover:bg-transparent`}
+                  >
+                    <span className="truncate">{t(item.labelKey)}</span>
+                    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-300 bg-slate-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-black shadow-sm">
+                      <Lock size={9} aria-hidden="true" />
+                      {t('dashboard.soonTitle')}
+                    </span>
+                  </button>
+                ) : (
+                  <NavLink
+                    key={item.id}
+                    to={item.to}
+                    onClick={() => setMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `${linkBase} text-left ${isActive ? 'bg-night-700 text-gold-300' : linkCls}`
+                    }
+                  >
+                    {t(item.labelKey)}
+                  </NavLink>
+                )
               )}
             </div>
           )}
         </nav>
       )}
 
-      {/* Modale « Exporter / Importer » (menu du profil) : ouverte par la
-          rangée dédiée du menu utilisateur — rendue ici, au niveau du Navbar,
-          pour rester accessible quelle que soit la page courante. */}
+      {/* Boîte de dialogue « Exporter / Importer » (sauvegarde & migration) —
+          rendue au niveau du header : modale plein écran (fixed inset-0 z-50). */}
       <ExportImportModal open={exportImportOpen} onClose={() => setExportImportOpen(false)} />
+
+      {/* Boîte de dialogue « Incarner un utilisateur » (admin uniquement) —
+          modale plein écran (fixed inset-0 z-50), même pattern que la modale
+          Export/Import. Le clic sur un compte démarre l'impersonation : le
+          JWT de la cible est appliqué à la session, la modale se ferme et les
+          collections de la cible se rechargent (remontage du <main>). */}
+      <ImpersonateModal
+        open={impersonateOpen}
+        onClose={() => setImpersonateOpen(false)}
+        currentUserId={user?.id}
+        onImpersonate={({ token, user: targetUser }) => {
+          impersonate({ token, user: targetUser })
+          setImpersonateOpen(false)
+        }}
+      />
     </header>
   )
 }

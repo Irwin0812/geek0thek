@@ -42,6 +42,13 @@ async function authenticate(req, res, next) {
     }
 
     req.user = rows[0];
+    // Impersonation : la claim `impersonatedBy` du JWT (posée par
+    // POST /api/admin/impersonate/:userId) identifie l'administrateur d'origine
+    // derrière la session. Exposé à toutes les routes pour que /auth/me et
+    // /users/me puissent signaler l'impersonation en cours au frontend, et
+    // que les gardes ci-dessous (requireNotImpersonating / requireImpersonating)
+    // fonctionnent. null si la session est « normale ».
+    req.impersonatedBy = payload.impersonatedBy || null;
     return next();
   } catch (err) {
     return res.status(401).json({ error: 'Session invalide ou expirée.' });

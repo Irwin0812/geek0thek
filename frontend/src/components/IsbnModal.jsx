@@ -22,8 +22,8 @@ const SOURCE_LABELS = {
  * Boîte de dialogue « Remplir via ISBN / mots-clés » : DEUX modes de
  * recherche qui coexistent à l'aide d'ONGLETS, sans conflit :
  *
- *  - ONGLET « ISBN / Code-barres » — saisie d'un ISBN avec DEUX modes d'action :
- *    * MODE 1 — PRÉ-REMPLISSAGE (bouton « Chercher ») : appel à l'API lookup
+ *  - ONGLET « ISBN / Code-barres » — saisie d'un ISBN avec UN mode d'action :
+ *    * PRÉ-REMPLISSAGE (bouton « Chercher ») : appel à l'API lookup
  *      (api.isbn.lookup, Google Books / Open Library) et pré-remplissage du
  *      formulaire de création via « Pré-remplir la fiche ». Le champ
  *      `cover_image` renvoyé est l'URL distante de la couverture : le backend
@@ -31,10 +31,6 @@ const SOURCE_LABELS = {
  *      création de la BD (coverRemoteUrl). Pré-remplit TOUS les champs du
  *      formulaire : coverRemoteUrl, title, series, tomeNumber, authors,
  *      illustrators, publisher, releaseDate, genre, isbn et synopsis.
- *    * MODE 2 — IMPORT DIRECT (bouton « Importer par code-barres ») : appel à
- *      api.comics.importByIsbn(isbn) — le backend cherche l'ISBN et CRÉE la BD
- *      directement (couverture téléchargée localement, association à sa série).
- *      Le rappel onImport(comic) prend ensuite la main (navigation + toast).
  *  - ONGLET « Recherche par mots-clés » — secours quand l'ISBN / code-barres
  *    échoue : saisie d'une requête TEXTUELLE libre (titre de la BD, auteur,
  *    série…) envoyée à api.isbn.search (/api/isbn/search?q=… -> Google Books
@@ -44,7 +40,7 @@ const SOURCE_LABELS = {
  *    bloc d'action « Pré-remplir la fiche » s'affiche — MÊME mapping vers le
  *    formulaire AddComic que le mode ISBN.
  */
-export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
+export default function IsbnModal({ open, onClose, onPrefill }) {
   const { t } = useTranslation()
 
   // ---- onglet actif : 'isbn' (défaut) | 'query' -------------------------
@@ -52,17 +48,16 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
 
   // ---- ONGLET ISBN / CODE-BARRES ----------------------------------------
   const [isbn, setIsbn] = useState('')
-  const [busy, setBusy] = useState(false) // mode 1 : lookup (pré-remplissage)
-  const [importing, setImporting] = useState(false) // mode 2 : import direct par code-barres
+  const [busy, setBusy] = useState(false) // lookup (pré-remplissage)
 
   // ---- ONGLET RECHERCHE PAR MOTS-CLÉS -----------------------------------
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
-  // Input de la requête mots-clés : au déclenchement de la recherche on lui
-  // retire le focus (blur) — le curseur texte ne reste pas clignoter dans le
-  // champ pendant l'appel API ni après un recliquage sur la zone.
-  const queryInputRef = useRef(null)
   const [hasSearched, setHasSearched] = useState(false) // une recherche mots-clés a eu lieu
+  // Champ de saisie mots-clés : au déclenchement de la recherche (« Rechercher »),
+  // le focus est retiré (blur) pour éviter que le curseur texte reste / reclignote
+  // de manière parasite dans l'input pendant la recherche ou après un re-clic.
+  const queryInputRef = useRef(null)
   const [results, setResults] = useState([]) // fiches normalisées (200 + [] si vide)
 
   // ---- état partagé -------------------------------------------------------
@@ -92,21 +87,15 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
    * (portés par api.js depuis la réponse JSON) sont PRIORITAIRES ; sinon
    * repli sur l'analyse du message :
    *  - 'isbn-not-found' / « Aucune BD trouvée pour cet ISBN » -> isbnNotFound ;
-   *  - 'isbn-import-not-found' / « Aucun livre n'a été trouvé pour cet ISBN »
-   *    (import direct) -> isbnImportNotFound ;
    *  - 'search-unavailable' / Google Books / Open Library inaccessibles ->
    *    searchUnavailable ;
    *  - tout autre message -> affiché tel quel (repli).
    */
   const mapIsbnError = (err, isbnValue) => {
     // CODES D'ERREUR stables du backend (prioritaires) : 'isbn-not-found',
-    // 'isbn-import-not-found', 'search-unavailable' — sinon repli sur l'analyse
-    // du message.
+    // 'search-unavailable' — sinon repli sur l'analyse du message.
     if (err?.code === 'isbn-not-found') {
       return t('isbnModal.isbnNotFound', { isbn: isbnValue })
-    }
-    if (err?.code === 'isbn-import-not-found') {
-      return t('isbnModal.isbnImportNotFound')
     }
     if (err?.code === 'search-unavailable') {
       return t('isbnModal.searchUnavailable')
@@ -114,9 +103,6 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
     const msg = String(err?.message || '')
     if (/^Aucune BD trouvée pour cet ISBN/.test(msg)) {
       return t('isbnModal.isbnNotFound', { isbn: isbnValue })
-    }
-    if (/^Aucun livre n'a été trouvé pour cet ISBN/.test(msg)) {
-      return t('isbnModal.isbnImportNotFound')
     }
     if (/indisponible|inaccessibles/i.test(msg)) {
       return t('isbnModal.searchUnavailable')
@@ -137,7 +123,7 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
 
   const lookup = async (e) => {
     e?.preventDefault()
-    if (busy || importing) return // un seul appel à la fois (modes 1 et 2 exclusifs)
+    if (busy) return
     const value = digits
     if (!validIsbn) {
       setError(t('isbnModal.errorInvalidIsbn'))
@@ -159,46 +145,21 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
     }
   }
 
-  // MODE 2 : IMPORT DIRECT PAR CODE-BARRES — la BD est créée côté backend
-  // (POST /comics/import/isbn/:isbn : Google Books d'abord, Open Library en
-  // secours ; couverture téléchargée localement, rattachement à sa série).
-  // Le résultat doit être CONSOMMÉ par le parent (onImport) : navigation vers
-  // la collection + toast de confirmation — on ne « pré-remplit » jamais après.
-  const importDirect = async (e) => {
-    e?.preventDefault()
-    if (!validIsbn || busy || importing) return
-    setError('')
-    setImporting(true)
-    try {
-      const { comic } = await api.comics.importByIsbn(digits)
-      close()
-      onImport?.(comic)
-    } catch (err) {
-      // 404 = ISBN inconnu, 409 = doublon, 429/502 = incident : MAPPÉ sur une
-      // clé i18n quand le message est connu (cf. mapIsbnError).
-      setError(mapIsbnError(err, digits))
-    } finally {
-      setImporting(false)
-    }
-  }
-
   // ----- ONGLET RECHERCHE PAR MOTS-CLÉS ------------------------------------
 
   const searchQuery = async (e) => {
     e?.preventDefault()
-    if (searching || busy || importing) return // exclusif avec les appels ISBN
+    if (searching || busy) return // exclusif avec l'appel ISBN
     const value = query.replace(/\s+/g, ' ').trim()
     if (value.length < 2) {
       setError(t('isbnModal.minCharsError'))
       return
     }
-    // Recherche réellement déclenchée : focus retiré de l'input — le curseur
-    // texte ne reste pas clignoter dans le champ pendant l'appel API ni après
-    // un recliquage sur la zone (l'utilisateur peut toujours recliquer pour
-    // modifier la requête).
-    if (queryInputRef.current) queryInputRef.current.blur()
     setError('')
     setResult(null)
+    // Focus retiré du champ dès le déclenchement : plus de curseur parasite
+    // (clignotement) dans l'input pendant la recherche ni après un re-clic.
+    queryInputRef.current?.blur()
     setSearching(true)
     try {
       const { data } = await api.isbn.search(value, 10)
@@ -234,7 +195,19 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
     setActiveIsbn(String(item.isbn ?? '').replace(/[^0-9xX]/g, '') || digits)
   }
 
-  const anyBusy = busy || importing || searching
+  // CHAMP VIDÉ -> RÉINITIALISATION IMMÉDIATE : dès que l'utilisateur efface
+  // entièrement la ligne de recherche, l'état « aucun résultat » / erreur
+  // disparaît (jamais de message résiduel sur une requête vide).
+  const onQueryChange = (value) => {
+    setQuery(value)
+    if (value.trim() === '') {
+      setHasSearched(false)
+      setError('')
+      setResults([])
+    }
+  }
+
+  const anyBusy = busy || searching
 
   return (
     <div
@@ -245,9 +218,6 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
         <div className="flex items-start justify-between gap-4 mb-4">
           <div>
             <h2 className="text-lg font-extrabold text-white">{t('isbnModal.title')}</h2>
-            <p className="text-sm text-slate-400 mt-0.5">
-              {t('isbnModal.subtitle')}
-            </p>
           </div>
           <button onClick={close} className="btn-ghost !p-1.5" aria-label={t('common.close')}>✕</button>
         </div>
@@ -290,19 +260,21 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
               placeholder={t('isbnModal.isbnPlaceholder')}
               inputMode="numeric"
               value={isbn}
-              onChange={(e) => setIsbn(e.target.value.replace(/[^0-9xX]/g, ''))}
+              onChange={(e) => {
+                // Champ vidé -> l'erreur / le résultat résiduel disparaît
+                // immédiatement (jamais de message sur une saisie vide).
+                const next = e.target.value.replace(/[^0-9xX]/g, '')
+                setIsbn(next)
+                if (next === '') {
+                  setError('')
+                  setResult(null)
+                }
+              }}
               maxLength={17}
               autoFocus
             />
             <button className="btn-primary shrink-0" disabled={anyBusy || !validIsbn}>
               {busy ? t('common.searching') : t('isbnModal.searchBtn')}
-            </button>
-            {/* MODE 2 — IMPORT DIRECT PAR CODE-BARRES : création immédiate de la
-                BD côté backend (api.comics.importByIsbn) ; le parent prend la
-                main via onImport (navigation + toast). Coexiste sans conflit
-                avec « Chercher » (mode 1, pré-remplissage du formulaire). */}
-            <button type="button" className="btn-ghost shrink-0" onClick={importDirect} disabled={anyBusy || !validIsbn}>
-              {importing ? t('isbnModal.importing') : t('isbnModal.importByBarcode')}
             </button>
           </form>
         )}
@@ -316,7 +288,7 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
                 className="input min-w-0"
                 placeholder={t('isbnModal.queryPlaceholder')}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => onQueryChange(e.target.value)}
                 maxLength={300}
                 autoFocus
               />
@@ -324,10 +296,6 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
                 {searching ? t('common.searching') : t('common.search')}
               </button>
             </form>
-            <p className="text-[11px] text-slate-500 mt-1.5">
-              {t('isbnModal.queryHint')}
-            </p>
-
             {/* Grille de sélection des résultats (200 + [] = aucun volume) */}
             {!error && results.length > 0 && !searching && (
               <div className="mt-3 max-h-64 overflow-y-auto border border-night-600/60 rounded-lg">
@@ -372,9 +340,12 @@ export default function IsbnModal({ open, onClose, onPrefill, onImport }) {
               </div>
             )}
 
-            {/* Aucun volume trouvé (200 + []), affiché uniquement après une recherche */}
+            {/* Aucun volume trouvé (200 + []) — affiché UNIQUEMENT après une
+                recherche effective (hasSearched) et jamais sur un champ vide.
+                MÊME encadré d'alerte que la modale « Importer un Disque »
+                (BarcodeModal). */}
             {!error && hasSearched && results.length === 0 && !searching && (
-              <p className="mt-3 text-sm text-slate-500 bg-night-900/60 border border-night-600/60 rounded-lg px-3 py-2">
+              <p className="mt-3 text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
                 {t('isbnModal.noResults')}
               </p>
             )}

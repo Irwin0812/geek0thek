@@ -12,6 +12,8 @@ import i18n from '../i18n/i18n.js'
 import { api } from '../services/api.js'
 import { toDisplayImageUrl } from '../services/imageUrl.js'
 import IsbnModal from '../components/IsbnModal.jsx'
+import { analyzeImageFile } from '../utils/imageQuality.js'
+import ImageQualityNotice from '../components/ImageQualityNotice.jsx'
 import { ChevronDown } from 'lucide-react'
 
 // « DATE D'AJOUT » du jour (temps local), format AAAA-MM-JJ strict :
@@ -43,7 +45,7 @@ function normalizeGenre(value) {
 // « Collection » (stockées telles quelles en base, colonnes comics.format /
 // comics.collection) : l'affichage est traduit via i18n (comicForm.formats.*
 // / comicForm.collections.*) selon la langue de l'utilisateur.
-const FORMAT_KEYS = ['broche', 'cartonne', 'relie']
+const FORMAT_KEYS = ['broche', 'cartonne', 'relie', 'numerique']
 const COLLECTION_KEYS = ['coffret', 'integrale']
 
 // Garantit qu'une valeur chargée (édition) correspond bien à une clé du menu :
@@ -194,6 +196,13 @@ export default function AddComic() {
   const [remoteUrl, setRemoteUrl] = useState('')
   const [existingCover, setExistingCover] = useState('')
   const [existingSeriesImage, setExistingSeriesImage] = useState('')
+  // QUALITÉ / NETTETÉ des images sélectionnées (analyse Canvas non bloquante) :
+  // alerte basse résolution / flou + option « Accentuer légèrement la netteté »
+  // (envoyée au backend comme champ `sharpen` -> sharpening doux conditionnel).
+  const [coverAnalysis, setCoverAnalysis] = useState(null)
+  const [coverSharpen, setCoverSharpen] = useState(false)
+  const [seriesAnalysis, setSeriesAnalysis] = useState(null)
+  const [seriesSharpen, setSeriesSharpen] = useState(false)
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -321,7 +330,7 @@ export default function AddComic() {
 
   // ----------------------------------------------------------
   // Auto-copie intelligente du synopsis par série (tâche 4) :
-  // à chaque changement de champ « Série » (saisie manuelle, datalist
+  // à chaque changement de champ « Série » (saisie manuelle, menu déroulant
   // ou import ISBN), si une BD DE MA COLLECTION appartenant à cette
   // même série possède déjà un synopsis ET que le champ est vide, le
   // texte est pré-rempli automatiquement. Débouncé (400 ms) pour ne
@@ -400,6 +409,37 @@ export default function AddComic() {
     }
     return IMG_NO_TITLE
   }, [seriesFile, seriesRemoteUrl, existingSeriesImage, removeSeriesImage, isEdit, existingCover])
+
+  // ANALYSE QUALITÉ / NETTETÉ des images sélectionnées (couverture + série) :
+  // non bloquante — à chaque nouveau fichier, on calcule dimensions natives +
+  // score de netteté (variance du Laplacien). Si un flou / faible détail est
+  // détecté, l'option « Accentuer légèrement la netteté » se propose ACTIVÉE ;
+  // sinon elle reste décochée (image déjà nette -> jamais de sur-accentuation).
+  useEffect(() => {
+    let cancelled = false
+    setCoverAnalysis(null)
+    setCoverSharpen(false)
+    if (!file) return () => { cancelled = true }
+    analyzeImageFile(file).then((a) => {
+      if (cancelled) return
+      setCoverAnalysis(a)
+      setCoverSharpen(Boolean(a && a.needsSharpen))
+    })
+    return () => { cancelled = true }
+  }, [file])
+
+  useEffect(() => {
+    let cancelled = false
+    setSeriesAnalysis(null)
+    setSeriesSharpen(false)
+    if (!seriesFile) return () => { cancelled = true }
+    analyzeImageFile(seriesFile).then((a) => {
+      if (cancelled) return
+      setSeriesAnalysis(a)
+      setSeriesSharpen(Boolean(a && a.needsSharpen))
+    })
+    return () => { cancelled = true }
+  }, [seriesFile])
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
@@ -585,6 +625,10 @@ export default function AddComic() {
           is_special_edition: String(form.isSpecialEdition),
           // « Livre dédicacé » (booléen)
           is_signed: String(form.isSigned),
+          // NETTETÉ CONDITIONNELLE : « Accentuer légèrement la netteté » activée
+          // sur au moins une image sélectionnée -> le backend applique un
+          // sharpening doux (sharp) ; sinon 'auto' (détection serveur).
+          ...(((file && coverSharpen) || (seriesFile && seriesSharpen)) ? { sharpen: 'true' } : {}),
         }
         // On n'envoie que les champs non vides : FormData stringifierait null
         // en "null" (ce qui polluerait les colonnes TEXT) et masquerait les
@@ -753,6 +797,9 @@ export default function AddComic() {
                   />
                 </label>
                 {file && <p className="mt-1 text-xs text-slate-500 truncate">{file.name}</p>}
+                {/* QUALITÉ / NETTETÉ : alerte non bloquante (basse résolution /
+                    flou) + option « Accentuer légèrement la netteté ». */}
+                <ImageQualityNotice analysis={coverAnalysis} sharpen={coverSharpen} onSharpenChange={setCoverSharpen} />
               </div>
               <div>
                 <label className="label">{t('common.orRemoteUrl')}</label>
@@ -783,9 +830,6 @@ export default function AddComic() {
                   {t('common.removeFile')}
                 </button>
               )}
-              <p className="text-[11px] text-slate-500">
-                {t('comicForm.storedHint', { volume: './uploads/comics' })}
-              </p>
             </div>
           </div>
         </fieldset>
@@ -827,6 +871,9 @@ export default function AddComic() {
                   />
                 </label>
                 {seriesFile && <p className="mt-1 text-xs text-slate-500 truncate">{seriesFile.name}</p>}
+                {/* QUALITÉ / NETTETÉ : alerte non bloquante (basse résolution /
+                    flou) + option « Accentuer légèrement la netteté ». */}
+                <ImageQualityNotice analysis={seriesAnalysis} sharpen={seriesSharpen} onSharpenChange={setSeriesSharpen} />
               </div>
               {/* URL distante pour l'image de la SÉRIE (alternative au fichier) :
                   Google Books, Open Library… — le backend la télécharge dans
@@ -862,9 +909,6 @@ export default function AddComic() {
                   {t('common.removeFile')}
                 </button>
               )}
-              <p className="text-[11px] text-slate-500">
-                {t('comicForm.seriesImageHint')}
-              </p>
             </div>
           </div>
         </fieldset>
@@ -997,8 +1041,7 @@ export default function AddComic() {
             />
           </Field>
           {/* Format (menu déroulant) : clé normalisée indépendante de la langue
-              stockée en base (comics.format) ; libellé traduit via i18n et
-              trié ALPHABÉTIQUEMENT dans la langue d'affichage courante.
+              stockée en base (comics.format) ; libellé traduit via i18n.
               Placeholder vide par défaut (colonne NULL si rien choisi). */}
           <Field label={t('comicForm.formatField')}>
             <select className="input" value={form.format} onChange={set('format')}>
@@ -1016,8 +1059,7 @@ export default function AddComic() {
           </Field>
           {/* Collection (menu déroulant) : clé normalisée indépendante de la
               langue stockée en base (comics.collection) ; libellé traduit via
-              i18n et trié ALPHABÉTIQUEMENT dans la langue d'affichage courante.
-              Placeholder vide par défaut (colonne NULL si rien choisi). */}
+              i18n. Placeholder vide par défaut (colonne NULL si rien choisi). */}
           <Field label={t('comicForm.collectionField')}>
             <select className="input" value={form.collection} onChange={set('collection')}>
               <option value="">{t('comicForm.selectPlaceholder')}</option>
@@ -1072,13 +1114,6 @@ export default function AddComic() {
       <IsbnModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        // MODE 2 — IMPORT DIRECT PAR CODE-BARRES : la BD a déjà été CRÉÉE côté
-        // backend (api.comics.importByIsbn) ; aucun pré-remplissage n'est
-        // nécessaire — on quitte le formulaire et on confirme via le toast.
-        onImport={(comic) => {
-          // Import direct : retour à la vue d'ORIGINE avec le toast d'import.
-          navigate(origin?.path || '/comics', { state: { toastKey: 'collection.importedComic', title: comic?.title || 'BD', ...(origin?.view || {}) } })
-        }}
         onPrefill={(payload) => {
           // Mapping exhaustif : chaque champ renvoyé par IsbnModal est
           // appliqué au formulaire. Les valeurs vides sont ignorées afin

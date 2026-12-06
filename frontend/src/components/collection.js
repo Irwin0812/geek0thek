@@ -21,6 +21,23 @@ export const NO_SERIES_KEY = '__no_series__'
 export const NO_SERIES_LABEL = 'Hors série'
 export const NO_ARTIST_KEY = '__no_artist__'
 export const NO_ARTIST_LABEL = 'Divers'
+// Regroupement FILMS & SÉRIES (dossier parent) : clé / libellé du groupe sans
+// nom de dossier (repli — ne devrait pas se produire : les séries tombent sur
+// leur titre, les films « Suite… » OUI exigent un nom de dossier).
+export const NO_PARENT_KEY = '__no_parent__'
+export const NO_PARENT_LABEL = 'Hors dossier'
+
+/* IMAGE DE DOSSIER PARENT — JDR / PLATEAUX (tabletop_games.parent_image) :
+   repli propre porté par l'affichage quand aucune image n'est téléversée
+   (upload manuel « parentImage » uniquement, pas d'auto-import) : la tuile de
+   dossier retombe sur l'emblème local img/no_jdr.jpg. */
+export const DEFAULT_TABLETOP_PARENT_IMAGE = '/img/no_jdr.jpg'
+
+/* IMAGE DE DOSSIER PARENT — JEUX VIDÉO (video_games.parent_image) : repli
+   propre porté par l'affichage quand aucune image n'est téléversée (upload
+   manuel « parentImage » uniquement, pas d'auto-import) : la tuile de dossier
+   retombe sur l'emblème local img/no_jv.jpg. */
+export const DEFAULT_GAME_PARENT_IMAGE = '/img/no_jv.jpg'
 
 /* IMAGE DE SÉRIE — chemin local de repli porté par le backend (repli propre
    en cas d'échec de la récupération Open Library / Google Books ou upload
@@ -212,10 +229,348 @@ export function groupVinylsByArtist(vinyls) {
   return groups
 }
 
+/* Tri films / séries : année de sortie décroissante (les plus récents d'abord),
+   puis date d'ajout décroissante, puis id (stabilité). Les films/séries portent
+   `releaseYear` (nombre) — pas de releaseDate. */
+function byMovieYearDesc(a, b) {
+  const ya = Number(a.releaseYear || 0)
+  const yb = Number(b.releaseYear || 0)
+  if (ya !== yb) return yb - ya
+  const da = String(a.addedDate || '').localeCompare(String(b.addedDate || ''))
+  return da !== 0 ? -da : (a.id > b.id ? 1 : -1)
+}
+
+/* Image du DOSSIER PARENT d'un groupe films/séries : première image « parentImage »
+   NON par défaut trouvée parmi les éléments du groupe (ils partagent la même image
+   de dossier — movies_series.parent_image portée par le backend : upload manuel ou
+   auto-import TMDb pour les séries). null si aucun élément ne porte une vraie image
+   -> la tuile retombe sur l'emblème local img/no_group.jpg. */
+function parentImageOf(items) {
+  const withImage = items.find(
+    (i) => i.parentImage && String(i.parentImage).trim() !== DEFAULT_ARTIST_IMAGE
+  )
+  return withImage ? withImage.parentImage : null
+}
+
+/**
+ * Regroupe une liste de films / séries par DOSSIER PARENT (même hiérarchie que
+ * disques-sous-artiste et tomes-sous-série BD, mais par NOM de dossier porté sur
+ * la ligne — movies_series.parent_name) :
+ *   - SÉRIE                -> TOUJOURS regroupée (dossier = parentName || titre) ;
+ *   - FILM « Suite… » OUI  -> regroupé sous son parentName ;
+ *   - FILM « Suite… » NON  -> AUTONOME : retourné à plat dans `standalone` et
+ *     affiché DIRECTEMENT au niveau racine de la bibliothèque (aucune tuile
+ *     dossier, plus de repli « Hors dossier »).
+ * Retourne { groups, standalone } : les groupes triés A→Z portent
+ * { key, name, items, coverUrl, parentImage, episodeCount, hasSeries } ;
+ * `standalone` contient les films autonomes (NON), triés comme les autres.
+ */
+export function groupMoviesByParent(movies) {
+  const map = new Map()
+  const standalone = []
+  for (const m of movies) {
+    const isSeries = m.entryType === 'series'
+    // Une série est TOUJOURS regroupée ; un film l'est seulement si « Suite… » OUI.
+    // Les films autonomes (NON) ne forment PLUS de dossier : ils restent à plat,
+    // affichés directement au niveau racine (pas de tuile « Hors dossier »).
+    if (isSeries || m.isSuite) {
+      const name = String(m.parentName || (isSeries ? m.title : '')).trim()
+      const key = groupKeyOf(name)
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(m)
+    } else {
+      standalone.push(m)
+    }
+  }
+  const groups = []
+  for (const [key, items] of map) {
+    items.sort(byMovieYearDesc)
+    const withCover = items.find((i) => i.coverUrl)
+    // Nom du DOSSIER : parentName partagé par tous les éléments du groupe ; repli
+    // sur le titre pour une série legacy sans parent_name.
+    const name =
+      items.find((i) => i.parentName)?.parentName.trim() ||
+      items.find((i) => i.entryType === 'series')?.title?.trim() ||
+      key
+    // Compteur DIFFÉRENCIÉ de la tuile du dossier parent :
+    //  - dossier contenant une SÉRIE -> nombre d'ÉPISODES (episodesCount, saisi
+    //    dans le formulaire ; repli sur le nombre de lignes si jamais renseigné) ;
+    //  - dossier de FILMS (« Suite… » OUI) -> nombre de FILMS (items.length).
+    const hasSeries = items.some((i) => i.entryType === 'series')
+    const episodeCount = hasSeries
+      ? items.reduce(
+          (sum, i) => sum + (Number(i.episodesCount) > 0 ? Number(i.episodesCount) : 1),
+          0
+        )
+      : null
+    groups.push({
+      key,
+      name,
+      items,
+      // Couverture d'AFFICHE (première image disponible) — visuelle des éléments
+      // individuels : inchangée.
+      coverUrl: withCover ? withCover.coverUrl : null,
+      // Image / logo DÉDIÉ au DOSSIER PARENT (movies_series.parent_image — upload
+      // manuel ou auto-import TMDb pour les séries) : utilisée UNIQUEMENT sur la
+      // tuile de groupe. Le repli propre img/no_group.jpg est traité comme absence.
+      parentImage: parentImageOf(items),
+      episodeCount,
+      hasSeries,
+    })
+  }
+  // Groupes nommés d'abord (A→Z).
+  groups.sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+  standalone.sort(byMovieYearDesc)
+  return { groups, standalone }
+}
+
+/**
+ * Libellé du compteur DIFFÉRENCIÉ d'un DOSSIER PARENT livres / magazines
+ * (source unique reprise par GroupCard / GroupedItemList / en-tête niveau 2) :
+ *   - dossier de MAGAZINES -> « X magazine(s) » (collection.magazineCount) ;
+ *   - dossier de LIVRES    -> « X livre(s) » (collection.bookCount) ;
+ *   - dossier mixte        -> « X livre / magazine » (collection.booksCount).
+ * Renvoie { key, count } : clé i18n (singulier/pluriel géré par _one/_other) +
+ * nombre à interpoler.
+ */
+export function bookGroupCountLabel(bookCount, magazineCount) {
+  if (magazineCount > 0 && bookCount === 0) {
+    return { key: 'collection.magazineCount', count: magazineCount }
+  }
+  if (bookCount > 0 && magazineCount === 0) {
+    return { key: 'collection.bookCount', count: bookCount }
+  }
+  return { key: 'collection.booksCount', count: bookCount + magazineCount }
+}
+
+/**
+ * Regroupe une liste de livres / magazines par DOSSIER PARENT (même hiérarchie
+ * que films-sous-dossier, disques-sous-artiste et tomes-sous-série BD, mais par
+ * NOM de dossier porté sur la ligne — books_magazines.parent_name) :
+ *   - MAGAZINE             -> TOUJOURS regroupé (dossier = parentName ||
+ *     nom du magazine `seriesOrMagazine` || titre) ;
+ *   - LIVRE « Suite… » OUI -> regroupé sous son parentName (repli sur le titre
+ *     si jamais de nom saisi — le livre forme alors son propre dossier) ;
+ *   - LIVRE « Suite… » NON -> AUTONOME : retourné à plat dans `standalone` et
+ *     affiché DIRECTEMENT au niveau racine de la bibliothèque (aucune tuile
+ *     dossier, plus de repli « Hors dossier »).
+ * Retourne { groups, standalone } : les groupes triés A→Z portent
+ * { key, name, items, coverUrl, parentImage, isUnlabeled, bookCount,
+ * magazineCount, countLabelKey, countLabelCount } ; `standalone` contient les
+ * livres autonomes (NON), triés comme les autres.
+ */
+export function groupBooksByParent(books) {
+  const map = new Map()
+  const standalone = []
+  for (const b of books) {
+    const isMagazine = b.entryType === 'magazine'
+    // Un magazine est TOUJOURS regroupé ; un livre l'est seulement si
+    // « Suite… » OUI. Les livres autonomes (NON) ne forment PLUS de dossier :
+    // ils restent à plat, affichés directement au niveau racine (pas de tuile
+    // « Hors dossier »).
+    if (isMagazine || b.isSuite) {
+      const name = String(
+        b.parentName || (isMagazine ? b.seriesOrMagazine || b.title : b.title)
+      ).trim()
+      const key = groupKeyOf(name, NO_PARENT_KEY)
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(b)
+    } else {
+      standalone.push(b)
+    }
+  }
+
+  const groups = []
+  for (const [key, items] of map) {
+    items.sort(byMovieYearDesc)
+    const withCover = items.find((i) => i.coverUrl)
+    // Nom du DOSSIER : parentName partagé par tous les éléments du groupe ;
+    // repli sur le nom du magazine (seriesOrMagazine) puis le titre pour un
+    // magazine legacy sans parent_name, puis le titre du livre (un livre
+    // « Suite… » OUI sans nom de dossier explicite forme son propre dossier).
+    const name =
+      items.find((i) => i.parentName)?.parentName.trim() ||
+      items.find((i) => i.entryType === 'magazine')?.seriesOrMagazine?.trim() ||
+      items[0]?.title?.trim() ||
+      key
+    // Compteur DIFFÉRENCIÉ de la tuile du dossier parent : nombre de LIVRES et
+    // de MAGAZINES (numéros) présents dans le dossier. Le libellé adapté au type
+    // de contenu (clé i18n + nombre) est pré-calculé ici — source unique reprise
+    // par GroupCard / GroupedItemList / en-tête niveau 2 :
+    //   - dossier de MAGAZINES -> « X magazine(s) » (collection.magazineCount) ;
+    //   - dossier de LIVRES    -> « X livre(s) » (collection.bookCount) ;
+    //   - dossier mixte        -> « X livre / magazine » (collection.booksCount).
+    const bookCount = items.filter((i) => i.entryType !== 'magazine').length
+    const magazineCount = items.length - bookCount
+    const { key: countLabelKey, count: countLabelCount } = bookGroupCountLabel(bookCount, magazineCount)
+    groups.push({
+      key,
+      name,
+      items,
+      // Couverture d'AFFICHE (première image disponible) — visuelle des éléments
+      // individuels : inchangée.
+      coverUrl: withCover ? withCover.coverUrl : null,
+      // Image / logo DÉDIÉ au DOSSIER PARENT (books_magazines.parent_image —
+      // upload manuel ou auto-import Internet Archive / Open Library pour les
+      // magazines) : utilisée UNIQUEMENT sur la tuile de groupe. Le repli propre
+      // img/no_title.jpg est traité comme absence.
+      parentImage: parentImageOf(items),
+      isUnlabeled: false,
+      bookCount,
+      magazineCount,
+      countLabelKey,
+      countLabelCount,
+    })
+  }
+
+  // Groupes nommés d'abord (A→Z).
+  groups.sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+  standalone.sort(byMovieYearDesc)
+  return { groups, standalone }
+}
+
+/**
+ * Regroupe une liste de jeux de rôle / plateau par DOSSIER PARENT (même
+ * hiérarchie que films-sous-dossier, disques-sous-artiste et tomes-sous-série
+ * BD, mais par NOM de dossier porté sur la ligne — tabletop_games.parent_name) :
+ *   - JDR / PLATEAU « Suite… » OUI -> regroupé sous son parentName ;
+ *   - JDR / PLATEAU « Suite… » NON -> AUTONOME : retourné à plat dans
+ *     `standalone` et affiché DIRECTEMENT au niveau racine de la bibliothèque
+ *     (aucune tuile dossier, plus de repli « Hors dossier »).
+ * SÉPARATION STRICTE JDR / PLATEAU : la clé de regroupement est préfixée par le
+ * TYPE d'entrée (`ttrpg:` pour les jeux de rôle, `boardgame:` pour les jeux de
+ * plateau) — un JDR et un jeu de plateau portant le MÊME nom de dossier ne
+ * forment JAMAIS le même dossier parent (deux tuiles distinctes).
+ * Retourne { groups, standalone } : les groupes triés A→Z portent
+ * { key, name, items, coverUrl, parentImage, isUnlabeled, entryType,
+ * countLabelKey, countLabelCount } ; `standalone` contient les jeux autonomes
+ * (NON), triés comme les autres.
+ */
+export function groupTabletopsByParent(tabletops) {
+  const map = new Map()
+  const standalone = []
+  for (const g of tabletops) {
+    // Un jeu est regroupé seulement si « Suite… » OUI. Les jeux autonomes
+    // (NON) ne forment PLUS de dossier : ils restent à plat, affichés
+    // directement au niveau racine (pas de tuile « Hors dossier »).
+    if (g.isSuite) {
+      const name = String(g.parentName || '').trim()
+      // Namespace par TYPE d'entrée : `ttrpg:<nom>` (JDR) vs `boardgame:<nom>`
+      // (plateau) — même nom saisi -> deux dossiers distincts, jamais mélangés.
+      const typePrefix = g.entryType === 'rpg' ? 'ttrpg:' : 'boardgame:'
+      const key = `${typePrefix}${groupKeyOf(name, NO_PARENT_KEY)}`
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(g)
+    } else {
+      standalone.push(g)
+    }
+  }
+
+  const groups = []
+  for (const [key, items] of map) {
+    items.sort(byMovieYearDesc)
+    const withCover = items.find((i) => i.coverUrl)
+    // Nom du DOSSIER : parentName partagé par tous les éléments du groupe.
+    const name = items.find((i) => i.parentName)?.parentName.trim() || key
+    // TYPE d'entrée du dossier (tous les éléments partagent le même type —
+    // garanti par la clé préfixée ci-dessus) : pilote le compteur adapté.
+    const entryType = items[0]?.entryType === 'rpg' ? 'rpg' : 'boardgame'
+    // Compteur ADAPTÉ au type de jeu du dossier (singulier/pluriel géré par
+    // i18next _one/_other) :
+    //   - dossier JDR      -> « X jeu(x) de rôle » (collection.rpgCount) ;
+    //   - dossier PLATEAU  -> « X jeu(x) de plateau » (collection.boardgameCount).
+    const countLabelKey = entryType === 'rpg' ? 'collection.rpgCount' : 'collection.boardgameCount'
+    groups.push({
+      key,
+      name,
+      items,
+      // Couverture d'AFFICHE (première image disponible) — visuelle des éléments
+      // individuels : inchangée.
+      coverUrl: withCover ? withCover.coverUrl : null,
+      // Image / logo DÉDIÉ au DOSSIER PARENT (tabletop_games.parent_image —
+      // upload manuel « parentImage » uniquement) : utilisée UNIQUEMENT sur la
+      // tuile de groupe. Le repli propre img/no_jdr.jpg est traité comme absence.
+      parentImage: parentImageOf(items),
+      isUnlabeled: false,
+      entryType,
+      countLabelKey,
+      countLabelCount: items.length,
+    })
+  }
+
+  // Groupes nommés d'abord (A→Z).
+  groups.sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+  standalone.sort(byMovieYearDesc)
+  return { groups, standalone }
+}
+
+/**
+ * Regroupe une liste de jeux vidéo par DOSSIER PARENT (même hiérarchie que
+ * films-sous-dossier, disques-sous-artiste et tomes-sous-série BD, mais par
+ * NOM de dossier porté sur la ligne — video_games.parent_name) :
+ *   - JEU « Suite… » OUI -> regroupé sous son parentName (repli sur le titre
+ *     si jamais de nom saisi — le jeu forme alors son propre dossier) ;
+ *   - JEU « Suite… » NON -> AUTONOME : retourné à plat dans `standalone` et
+ *     affiché DIRECTEMENT au niveau racine de la bibliothèque (aucune tuile
+ *     dossier, plus de repli « Hors dossier »).
+ * Retourne { groups, standalone } : les groupes triés A→Z portent
+ * { key, name, items, coverUrl, parentImage, isUnlabeled } ; `standalone`
+ * contient les jeux autonomes (NON), triés comme les autres.
+ */
+export function groupGamesByParent(games) {
+  const map = new Map()
+  const standalone = []
+  for (const g of games) {
+    // Un jeu est regroupé seulement si « Suite… » OUI. Les jeux autonomes
+    // (NON) ne forment PLUS de dossier : ils restent à plat, affichés
+    // directement au niveau racine (pas de tuile « Hors dossier »).
+    if (g.isSuite) {
+      const name = String(g.parentName || g.title || '').trim()
+      const key = groupKeyOf(name, NO_PARENT_KEY)
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(g)
+    } else {
+      standalone.push(g)
+    }
+  }
+
+  const groups = []
+  for (const [key, items] of map) {
+    items.sort(byMovieYearDesc)
+    const withCover = items.find((i) => i.coverUrl)
+    // Nom du DOSSIER : parentName partagé par tous les éléments du groupe ;
+    // repli sur le titre (un jeu « Suite… » OUI sans nom de dossier explicite
+    // forme son propre dossier).
+    const name =
+      items.find((i) => i.parentName)?.parentName.trim() ||
+      items[0]?.title?.trim() ||
+      key
+    groups.push({
+      key,
+      name,
+      items,
+      // Couverture d'AFFICHE (première image disponible) — visuelle des éléments
+      // individuels : inchangée.
+      coverUrl: withCover ? withCover.coverUrl : null,
+      // Image / logo DÉDIÉ au DOSSIER PARENT (video_games.parent_image — upload
+      // manuel « parentImage » uniquement) : utilisée UNIQUEMENT sur la tuile de
+      // groupe. Le repli propre img/no_jv.jpg est traité comme absence.
+      parentImage: parentImageOf(items),
+      isUnlabeled: false,
+    })
+  }
+
+  // Groupes nommés d'abord (A→Z).
+  groups.sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+  standalone.sort(byMovieYearDesc)
+  return { groups, standalone }
+}
+
 /**
  * Image d'un GROUPE niveau 1 (tuile de grille GroupCard / ligne d'accordéon
  * GroupedItemList) — helper partagé par les deux vues.
- * `type` : 'artist' (disques) | 'series' (BD).
+ * `type` : 'artist' (disques) | 'series' (BD) | 'tabletop' (JDR / plateau)
+ *          | 'game' (jeux vidéo).
  *
  * RÈGLE STRICTE (dissociation totale) : si l'image dédiée (`artistImage` /
  * `seriesImage`) est vide, null, non définie — OU porte l'emblème par défaut
@@ -225,7 +580,14 @@ export function groupVinylsByArtist(vinyls) {
  * d'un album individuel (`coverUrl`) ni sur la jaquette d'un tome.
  */
 export function resolveGroupImage(type, dedicated) {
-  const fallbackImage = type === 'artist' ? DEFAULT_ARTIST_IMAGE : DEFAULT_SERIES_IMAGE
+  const fallbackImage =
+    type === 'artist'
+      ? DEFAULT_ARTIST_IMAGE
+      : type === 'tabletop'
+        ? DEFAULT_TABLETOP_PARENT_IMAGE
+        : type === 'game'
+          ? DEFAULT_GAME_PARENT_IMAGE
+          : DEFAULT_SERIES_IMAGE
   if (typeof dedicated !== 'string' || !dedicated.trim()) return fallbackImage
   const emblem = fallbackImage.slice(fallbackImage.lastIndexOf('/') + 1)
   // Compare la FIN de chemin (préfixe d'origine mis à part) pour couvrir

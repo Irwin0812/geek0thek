@@ -237,7 +237,9 @@ export default function SharedCollection() {
             <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
               <CollectionCounter type="disks" groups={filteredVinylGroups.length} items={vinyls.length} />
               <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-              <ViewToolbar />
+              {/* « Vignettes » : activable uniquement si au moins un dossier parent
+                  / regroupement NON VIDE (artiste avec ≥ 1 disque). */}
+              <ViewToolbar hasParentGroups={vinylGroups.some((g) => Array.isArray(g.items) && g.items.length > 0)} />
             </div>
             {/* Barre de filtre alphabétique (#, A–Z) : intégrée directement sous le
                 bloc recherche / sélection Grille-Liste. Visible UNIQUEMENT sur la vue
@@ -265,7 +267,9 @@ export default function SharedCollection() {
             <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
               <CollectionCounter type="comics" groups={filteredComicGroups.length} items={comics.length} />
               <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-              <ViewToolbar />
+              {/* « Vignettes » : activable uniquement si au moins un dossier parent
+                  / regroupement NON VIDE (série avec ≥ 1 tome). */}
+              <ViewToolbar hasParentGroups={comicGroups.some((g) => Array.isArray(g.items) && g.items.length > 0)} />
             </div>
             {/* Barre de filtre alphabétique (#, A–Z) : intégrée directement sous le
                 bloc recherche / sélection Grille-Liste. Visible UNIQUEMENT sur la vue
@@ -326,8 +330,10 @@ function SharedVinylsView({ vinyls, q, letter, openGroup, onOpenGroup, onResetLe
       view: cardView,
       showTitle: settings.showTitle,
       showYear: settings.showYear,
+      showBadges: settings.showBadges,
+      imageType: settings.imageType,
     }),
-    [cardView, settings.showTitle, settings.showYear]
+    [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
   )
   const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
   const openDetailCb = useCallback((v) => onDetail(v), [onDetail])
@@ -435,8 +441,13 @@ function SharedVinylsView({ vinyls, q, letter, openGroup, onOpenGroup, onResetLe
                 count={g.items.length}
                 coverUrl={g.coverUrl}
                 artistImage={g.artistImage}
+                // Éléments du dossier (disques) : alimente le collage « Vignettes »
+                // (max 4 jaquettes tirées au hasard, grille 2×2) — réservé aux
+                // dossiers parents NON VIDE.
+                children={g.items}
                 variant="vinyl"
                 view={cardView}
+                imageType={settings.imageType}
                 showTitle={settings.showTitle}
                 isUnlabeled={g.isUnlabeled}
                 onClick={() => onOpenGroup(g.key)}
@@ -476,8 +487,10 @@ function SharedComicsView({ comics, q, letter, openGroup, onOpenGroup, onResetLe
       view: cardView,
       showTitle: settings.showTitle,
       showYear: settings.showYear,
+      showBadges: settings.showBadges,
+      imageType: settings.imageType,
     }),
-    [cardView, settings.showTitle, settings.showYear]
+    [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
   )
   const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
   const openDetailCb = useCallback((c) => onDetail(c), [onDetail])
@@ -583,11 +596,16 @@ function SharedComicsView({ comics, q, letter, openGroup, onOpenGroup, onResetLe
                 count={g.items.length}
                 coverUrl={g.coverUrl}
                 seriesImage={g.seriesImage}
+                // Éléments du dossier (tomes) : alimente le collage « Vignettes »
+                // (max 4 couvertures tirées au hasard, grille 2×2) — réservé aux
+                // dossiers parents NON VIDE.
+                children={g.items}
                 // Total d'albums PUBLIÉS de la série (series.total_albums — compté
                 // par le backend via Open Library / Google Books) : sous-titre
                 // « X albums sur Y albums » ; null -> repli « X albums ».
                 totalAlbums={g.totalAlbums}
                 view={cardView}
+                imageType={settings.imageType}
                 showTitle={settings.showTitle}
                 isUnlabeled={g.isUnlabeled}
                 onClick={() => onOpenGroup(g.key)}

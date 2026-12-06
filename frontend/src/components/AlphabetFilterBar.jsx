@@ -31,10 +31,43 @@ import { useTranslation } from 'react-i18next'
  *   logique et n'est pas modifié.
  *
  * Props :
- *  - labels    : liste de libellés à filtrer (noms d'artistes / de séries)
+ *  - labels    : liste de libellés à filtrer (noms d'artistes / de séries,
+ *                ou TITRES des fiches pour les vues à plat Films/Livres/Jeux)
  *  - value     : lettre active ('A'…'Z', '#' ou null)
  *  - onChange  : callback(letterOrNull) — null = filtre levé
+ *  - leading   : (optionnel) nœud React rendu à GAUCHE de la barre, avant les
+ *                lettres — un <select> de filtre principal (« Type d'entrée »,
+ *                « Plateforme »…) qui décale les lettres vers la droite. Les
+ *                pages BD / Disques ne le transmettent pas : la barre reste
+ *                strictement identique (#, A–Z, Tous).
  */
+
+// Classe du <select> de filtre principal rendu dans le slot `leading` : même
+// hauteur (h-8) que les boutons de lettres, bordure / fond / focus alignés sur
+// la barre — les thèmes « Médiathèque » / « Comic Books » héritent via les
+// variables (--accent-strong, --ring) déjà scellées sur .cb-alphabet.
+// Largeur FIXE (w-44) : un <select> natif s'auto-taille sur son option la plus
+// longue — le dropdown « Plateforme » des Jeux vidéo (valeurs multi-plateformes
+// type « PC, PlayStation 5, Xbox One… ») déborderait et écraserait la rangée de
+// lettres. Une largeur homogène aligne aussi tous les dropdowns de tête
+// (« Type d'entrée » Livres / Films / JDR-Plateau) sur une même dimension.
+// w-44 (176px) : largeur suffisante pour afficher INTÉGRALEMENT le libellé
+// « --- AFFICHAGE --- » (w-36 / 144px le tronquait en « --- AFFICHAGE -… »).
+// La rangée # A..Z ... Bibliothèque tient toujours sur UNE ligne sans scrollbar
+// horizontale (overflow-x-hidden de la barre).
+export const LEADING_SELECT_CLS =
+  'h-8 w-44 max-w-[11rem] shrink-0 truncate rounded-lg border border-night-600 bg-night-800 px-2 text-xs font-semibold text-slate-100 outline-none transition focus:border-gold-500/60 focus:ring-2 focus:ring-gold-500/20'
+
+// Variante DÉMARCÉE du <select> de tête (dropdown « Affichage » de
+// « Mes Films / Séries ») : MÊME hauteur (h-8), MÊME largeur (w-44) et même
+// alignement que LEADING_SELECT_CLS — la barre alphabétique ne change ni de
+// hauteur ni de rythme. Le démarquage repose UNIQUEMENT sur les variables
+// d'accent du thème actif : bordure 2px en --accent-strong, fond teinté
+// (color-mix accent 14 % sur transparent) et focus en --ring — chaque thème
+// (Geek0thek or, Médiathèque orange, Comic Books jaune, Néon fuchsia…)
+// colore donc le dropdown à sa propre couleur sans règle dédiée.
+export const LEADING_SELECT_ACCENT_CLS =
+  'h-8 w-44 max-w-[11rem] shrink-0 truncate rounded-lg border-2 border-[var(--accent-strong)] bg-[color-mix(in_srgb,var(--accent-strong)_14%,transparent)] px-2 text-xs font-bold text-white outline-none transition focus:border-[var(--accent-strong)] focus:ring-2 focus:ring-[var(--ring)]'
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
 
@@ -68,7 +101,7 @@ export function countLetters(labels) {
   return counts
 }
 
-export default function AlphabetFilterBar({ labels, value, onChange }) {
+export default function AlphabetFilterBar({ labels, value, onChange, leading }) {
   const { t } = useTranslation()
   const counts = useMemo(() => countLetters(labels), [labels])
 
@@ -92,7 +125,13 @@ export default function AlphabetFilterBar({ labels, value, onChange }) {
 
   return (
     // cb-alphabet : ancre CSS des thèmes « Médiathèque » / « Comic Books ».
-    <div className="cb-alphabet flex items-center gap-1 overflow-x-auto rounded-xl border border-night-600/70 bg-night-800/70 p-1.5 backdrop-blur" role="group" aria-label={t('collection.filterAlphabet')}>
+    // gap-0.5 + overflow-x-hidden : la rangée « # A..Z … Bibliothèque » tient sur
+    // UNE ligne sans scrollbar horizontale (dropdown de tête réduit à w-36).
+    <div className="cb-alphabet flex items-center gap-0.5 overflow-x-hidden rounded-xl border border-night-600/70 bg-night-800/70 p-1.5 backdrop-blur" role="group" aria-label={t('collection.filterAlphabet')}>
+      {/* Filtre principal (dropdown « Type d'entrée » / « Plateforme ») rendu à
+          GAUCHE : les lettres #, A–Z et le bouton « Tous » sont décalés vers la
+          droite. Absent sur les pages BD / Disques (pas de prop `leading`). */}
+      {leading ? <div className="shrink-0">{leading}</div> : null}
       {['#', ...LETTERS].map((letter) => (
         <button
           key={letter}
@@ -107,19 +146,21 @@ export default function AlphabetFilterBar({ labels, value, onChange }) {
           {letter}
         </button>
       ))}
-      {/* Bouton de réinitialisation « Tous » : lève le filtre actif (null) et
-          réaffiche la vue globale complète. Mis en évidence quand un filtre
-          est actif ; inerte sinon. */}
+      {/* Bouton de réinitialisation « Bibliothèque » : lève le filtre actif
+          (null) et réaffiche la vue globale complète. Mis en évidence quand un
+          filtre est actif ; inerte sinon. Le libellé reprend la couleur des
+          boutons « Ajouter… » du thème actif (cf. .cb-alphabet-library dans
+          src/index.css + scellé Comic Books dans themes/comic-books.css). */}
       <button
         type="button"
         disabled={!value}
         aria-pressed={false}
         title={t('collection.filterAll')}
         onClick={() => onChange(null)}
-        className={`h-8 shrink-0 rounded-lg px-2.5 text-xs font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+        className={`cb-alphabet-library h-8 shrink-0 rounded-lg px-2 text-xs font-bold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
           value
             ? 'bg-[var(--accent-strong)] text-[var(--accent-contrast)] shadow-[0_8px_16px_-8px_var(--ring)]'
-            : 'cursor-default text-slate-500/40'
+            : 'cursor-default'
         }`}
       >
         {t('collection.filterAll')}

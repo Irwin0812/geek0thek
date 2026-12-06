@@ -24,6 +24,11 @@ import './themes/vinyl.css'
 import './themes/comic.css'
 import './themes/comic-books.css' // thème « Comic Books » (photo bg_comics.jpg en fond)
 import './themes/neon.css' // ex-« Pastel » — thème « Néon » (halos néon sur fond sombre)
+/* SURVOL GLOW des tuiles « Derniers ajouts » : importé APRÈS tous les thèmes
+   (règle non-couchée en fin de bundle — cf. recent-card-hover.css) pour que le
+   contour/lueur accent du thème actif ne soit jamais masqué par une règle de
+   thème ciblée sur .card[data-card]. */
+import './recent-card-hover.css'
 
 // Applique la préférence conservée (localStorage) AVANT le premier rendu :
 // sans cet appel, l'attribut data-theme ne serait posé qu'après l'API

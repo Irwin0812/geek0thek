@@ -9,6 +9,33 @@
    (cf. l'index couleurs en tête de src/services/theme.js).
    ============================================================ */
 
+/* TEKTUR EXTRABOLD / TEKTUR BOLD — polices DISPLAY du thème « Geek0thek » :
+   - 'Tektur ExtraBold' (Tektur-ExtraBold.ttf) → EXCLUSIVEMENT à l'en-tête de
+     bienvenue du Dashboard (« Bonjour, xxx », .comic-greeting) ;
+   - 'Tektur Bold' (Tektur-Bold.ttf) → TOUS les autres textes du Dashboard et
+     des bibliothèques (titres de bibliothèques, titres du Dashboard,
+     libellés / sections / boutons) — cf. blocs scellés en fin de fichier.
+   Fichiers copiés dans frontend/public/fonts/ (servis sous /fonts par le
+   build Vite / nginx). Elles remplacent LT Streetway Neue (titres de
+   bibliothèques) et Inter (--app-font, autres textes) sur ce périmètre
+   UNIQUEMENT : aucune autre règle ne référence ces familles — les autres
+   thèmes conservent leur lettrage d'origine. */
+@font-face {
+  font-family: 'Tektur ExtraBold';
+  src: url('/fonts/Tektur-ExtraBold.ttf') format('truetype');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Tektur Bold';
+  src: url('/fonts/Tektur-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   --bg-app: #080b13; /* = night-950 (fond de page) */
   --bg-surface: #0c1120; /* = night-900 (panneaux) */
@@ -52,6 +79,22 @@
   --card-bg: rgba(18, 24, 38, 0.8); /* = night-800 à 80 % de transparence */
   --card-border: rgba(42, 51, 72, 0.6); /* = night-600 à 60 % */
   --card-blur: 4px; /* 0 dans les thèmes qui n'ont pas d'effet flou */
+  /* Fond OPAQUE dédié aux modales (Export/Import, etc.) : aucune transparence,
+     prioritaire sur --card-bg translucide — aucun élément de la page ne peut
+     transparaître à travers le panneau. */
+  --export-modal-bg: #121826; /* = night-800 opaque */
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou —
+     le fond de la page ne transparaît plus à travers les panneaux. */
+  --navbar-dropdown-bg: #121826; /* = night-800 opaque */
+  /* Fond OPAQUE du menu mobile (lg:hidden) : night-900 plein, sans transparence. */
+  --navbar-mobile-menu-bg: #0c1120; /* = night-900 opaque */
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #121826; /* = night-800 opaque */
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : surface pleine night-800 — aucune transparence ni
+     flou, les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #121826; /* = night-800 opaque */
 }
 
 [data-theme='dark'] {
@@ -63,22 +106,35 @@
   font-family: var(--app-font);
   font-weight: var(--body-font-weight);
   letter-spacing: var(--body-letter-spacing);
-  /* Photo de fond du thème Geek0thek : affichée telle quelle, à 100 %
-     d'opacité (1.0) — plus aucun voile/overlay semi-transparent par-dez
-     dessus (le linear-gradient « voile bleu nuit » à ~88 % ainsi que les
-     deux halos radiaux ont été retirés).
+  /* Photo de fond du thème Geek0thek : la grille géométrique (bg_dark.jpg)
+     est portée par un calage FIXE ::before ADOUCI — opacité réduite (~55 %) +
+     masque radial qui la fait se fondre dans le fond --bg-app vers les bords,
+     pour ne plus concurrencer visuellement les tuiles du dashboard.
      cover + center = équivalent « bg-cover bg-center », fixed = la photo
      reste immobile pendant le défilement (« bg-fixed »), et la photo est
      en « no-repeat » (équivalent « bg-no-repeat »). */
   background-color: var(--bg-app);
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+
+/* Calage fixe de la photo de fond (grille géométrique) : opacité adoucie +
+   masque radial — le centre reste visible, les bords se fondent dans
+   --bg-app. z-index -1 : au-dessus du fond de <body>, sous tout le contenu. */
+[data-theme='dark'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image: url('/img/bg_dark.jpg');
   background-repeat: no-repeat;
   background-size: cover;
   background-position: center;
-  background-attachment: fixed;
-  transition:
-    background-color 0.25s ease,
-    color 0.25s ease;
+  opacity: 0.55;
+  -webkit-mask-image: radial-gradient(ellipse 120% 90% at 50% 30%, #000 35%, transparent 92%);
+  mask-image: radial-gradient(ellipse 120% 90% at 50% 30%, #000 35%, transparent 92%);
 }
 
 [data-theme='dark'] ::selection {
@@ -153,6 +209,16 @@
   color: var(--text-secondary);
 }
 
+/* Badges « Statut » de la page admin (Gestion des utilisateurs) : teintes
+   sémantiques NETTES ET CONTRASTÉES sur le thème Geek0thek (sombre) —
+   bleu ciel = Spécial (admin), vert = Actif, jaune = Inscrit, rouge = Inactif.
+   Fond saturé + texte plein (pas de /20 translucide) : lisible quel que soit
+   le fond de la carte. */
+[data-theme='dark'] .badge.bg-sky-500\/20 { background: #0369a1; color: #e0f2fe; }
+[data-theme='dark'] .badge.bg-emerald-500\/20 { background: #047857; color: #d1fae5; }
+[data-theme='dark'] .badge.bg-yellow-500\/20 { background: #a16207; color: #fef9c3; }
+[data-theme='dark'] .badge.bg-rose-500\/20 { background: #be123c; color: #ffe4e6; }
+
 [data-theme='dark'] .icon-btn {
   color: var(--text-muted);
 }
@@ -169,4 +235,129 @@
 
 [data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
+}
+
+/* ============================================================
+   TITRE DE BIBLIOTHÈQUE « MES LIVRES / MAGAZINES » SUR UNE SEULE LIGNE :
+   white-space: nowrap + taille fluide clamp() (plafonnée à 1.875rem = la
+   md:text-3xl d'origine, réduite automatiquement sous ~768 px) — le titre ne
+   retourne JAMAIS à la ligne, quelle que soit la largeur de l'écran.
+   Ciblage .lib-books-title (classe posée sur le h1 de BooksCollection.jsx,
+   spécificité 0,2,1 > utilitaires text-2xl / md:text-3xl) : UNIQUEMENT le
+   titre de la page « Mes Livres / Magazines » — les autres pages de
+   collections (« Mes Disques », « Mes BD », « Mes Films / Séries »…)
+   conservent leur rendu d'origine. Scellé sous [data-theme='dark'] → aucun
+   autre thème n'est touché. ============================================================ */
+[data-theme='dark'] .lib-books-title {
+  white-space: nowrap;
+  font-size: clamp(1.35rem, 0.9rem + 2.4vw, 1.875rem);
+}
+
+/* ============================================================
+   TITRES DE BIBLIOTHÈQUES — TEKTUR BOLD :
+   EXCLUSIF aux h1 des pages de collections (« MES FILMS / SÉRIES »,
+   « MES LIVRES / MAGAZINES », « MES DISQUES », « MES BD », « MES JEUX
+   VIDÉO », « MES JDR / PLATEAU » + bibliothèque partagée) : ciblage
+   [data-theme='dark'] .lib-coll h1 (spécificité 0,2,1 > règle
+   .cb-page-title de index.css 0,1,1 et > utilitaires text-2xl /
+   md:text-3xl) → la police Tektur Bold l'emporte UNIQUEMENT sur ces
+   titres de bibliothèques (désactive LT Streetway Neue, police
+   précédente). Les autres textes du thème sont couverts par le bloc
+   « TEKTUR BOLD — DASHBOARD & BIBLIOTHÈQUES » ci-dessous. Scellé sous
+   [data-theme='dark'] → aucun autre thème n'est altéré.
+   white-space: nowrap + clamp() : le titre tient sur UNE SEULE LIGNE à
+   toutes les largeurs (taille fluide plafonnée à 1.875rem = la
+   md:text-3xl d'origine, réduite automatiquement sous ~768 px) ;
+   letter-spacing resserré pour compenser la largeur du lettrage display.
+   ============================================================ */
+[data-theme='dark'] .lib-coll h1 {
+  font-family: 'Tektur Bold', var(--app-font);
+  font-weight: 700; /* Tektur-Bold.ttf (poids 700) */
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  font-size: clamp(1.35rem, 0.9rem + 2.4vw, 1.875rem);
+  line-height: 1.15;
+}
+
+/* ============================================================
+   TEKTUR BOLD — AUTRES TEXTES DU DASHBOARD & DES BIBLIOTHÈQUES :
+   EXCLUSIF au thème « Geek0thek » ([data-theme='dark']) : 'Tektur Bold'
+   (Tektur-Bold.ttf) est appliquée à TOUS les autres textes du Dashboard et
+   des bibliothèques — titres de bibliothèques (.lib-coll h1), titres du
+   Dashboard / pages (.cb-page-title, .comic-page-title), titres de section
+   (« Derniers Ajouts », « Disques »… : .lib-dash-subtitle, .cb-group-title)
+   et libellés / boutons de ces pages — en désactivant les polices
+   précédentes (LT Streetway Neue sur les h1 de collections, Inter
+   (--app-font) ailleurs).
+   Portée par conteneurs : .lib-dash (racine du Dashboard) + .lib-coll
+   (racine des pages de collections) — règles NON-COUCHÉES importées après
+   index.css → elles l'emportent sur la règle [data-theme='dark']
+   .cb-page-title / .comic-page-title / .comic-greeting de index.css
+   (couche components).
+   EXCLUSIONS STRICTES :
+     - TUILES (.card[data-card] — VinylCard / ComicCard / GroupCard / …,
+       y compris les dossiers parents) : ré-ancrées sur la police d'origine
+       (--app-font = Inter) par la règle ci-dessous ;
+     - NAVBAR (.cb-navbar) et FOOTER (.cb-footer) : hors des conteneurs
+       .lib-dash / .lib-coll → intacts.
+   SCELLÉ sous [data-theme='dark'] : aucun autre thème n'est touché.
+   ============================================================ */
+[data-theme='dark'] .lib-dash,
+[data-theme='dark'] .lib-coll {
+  font-family: 'Tektur Bold', var(--app-font);
+}
+
+/* TUILES : police d'origine conservée (exclusion absolue — cartes et
+   dossiers parents). Spécificité 0,3,0 > conteneurs 0,2,0. */
+[data-theme='dark'] .card[data-card] {
+  font-family: var(--app-font);
+}
+
+/* ============================================================
+   EN-TÊTE DE BIENVENUE DU DASHBOARD (« Bonjour, xxx ») — TEKTUR EXTRABOLD :
+   EXCLUSIF au thème « Geek0thek » ([data-theme='dark']) : la police
+   'Tektur ExtraBold' (Tektur-ExtraBold.ttf) l'emporte UNIQUEMENT sur le h1
+   .comic-greeting du Dashboard (spécificité 0,2,0 non-couchée > règle
+   [data-theme='dark'] .comic-greeting de index.css, couche components ;
+   placée APRÈS le bloc conteneurs ci-dessus pour l'emporter sur la
+   ré-héritance 'Tektur Bold' de .lib-dash).
+   text-shadow: none — l'en-tête de bienvenue ne reçoit JAMAIS d'ombre
+   portée (contrairement aux titres ci-dessous). Scellé sous
+   [data-theme='dark'] → aucun autre thème n'est touché.
+   ============================================================ */
+[data-theme='dark'] .comic-greeting {
+  font-family: 'Tektur ExtraBold', var(--app-font);
+  font-weight: 800; /* Tektur-ExtraBold.ttf (poids 800) */
+  text-shadow: none;
+}
+
+/* ============================================================
+   TITRES & SOUS-TITRES — OMBRE PORTÉE (text-shadow) :
+   EXCLUSIF au thème « Geek0thek » ([data-theme='dark']) : ombre portée
+   sombre + léger halo doré subtil (accent du thème, --accent-strong
+   #d4a24e) pour faire ressortir les titres sur la photo de fond.
+   Cibles :
+     - .cb-page-title       → titres de pages / bibliothèques (« Mes Disques »,
+                              « Mes BD », … — les h1 de collections portent
+                              cette classe, cf. .lib-coll h1 ci-dessus) ;
+     - .comic-page-title    → titres filles (« Nouveau disque », « Mon profil », …) ;
+     - .cb-group-title      → titres de groupes / sous-sections des bibliothèques ;
+     - .lib-dash-subtitle   → titres de sections du Dashboard (« Derniers Ajouts »
+                              + libellés de catégories « Disques », « BDs »…).
+   EXCLUSIONS STRICTES (aucun sélecteur ci-dessous ne les atteint) :
+     - EN-TÊTE DE BIENVENUE (.comic-greeting, « Bonjour, xxx ») : text-shadow:
+       none (cf. règle dédiée ci-dessus) ;
+     - TUILES (.card[data-card] — VinylCard / ComicCard / GroupCard / …) : aucun
+       texte, titre, sous-titre, badge ou compteur à l'intérieur des tuiles ne
+       reçoit cet effet ;
+     - NAVBAR (.cb-navbar) et FOOTER (.cb-footer) : intacts, sans ombre ajoutée.
+   SCELLÉ sous [data-theme='dark'] : aucun autre thème n'est touché.
+   ============================================================ */
+[data-theme='dark'] .cb-page-title,
+[data-theme='dark'] .comic-page-title,
+[data-theme='dark'] .cb-group-title,
+[data-theme='dark'] .lib-dash-subtitle {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.85),      /* ombre portée sombre */
+    0 0 14px rgba(212, 162, 78, 0.35);  /* halo doré subtil (accent du thème) */
 }

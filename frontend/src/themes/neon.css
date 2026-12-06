@@ -91,6 +91,20 @@
   --card-border: #1e2c47;
   --card-blur: 0px;
   --card-shadow: 0 0 0 1px rgba(56, 189, 248, 0.06), 0 10px 30px -10px rgba(56, 189, 248, 0.15);
+  /* Fond OPAQUE dédié aux modales (Export/Import, etc.) : bleu nuit opaque —
+     aucune transparence sur la photo de fond, prioritaire sur --card-bg. */
+  --export-modal-bg: #121d31;
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou. */
+  --navbar-dropdown-bg: #121d31;
+  /* Fond OPAQUE du menu mobile (lg:hidden) : bleu nuit plein, sans transparence. */
+  --navbar-mobile-menu-bg: #121d31;
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #121d31;
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : surface pleine du thème — aucune transparence ni
+     flou, les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #121d31;
 }
 
 [data-theme='neon'] {
@@ -202,6 +216,15 @@
   background: var(--bg-raised);
   color: var(--text-muted);
 }
+
+/* Badges « Statut » de la page admin (Gestion des utilisateurs) : teintes
+   sémantiques NETTES ET CONTRASTÉES sur le thème Neon (halos néon, fond
+   sombre) — bleu ciel = Spécial (admin), vert = Actif, jaune = Inscrit,
+   rouge = Inactif. Fond saturé + texte plein : lisible sur le fond sombre. */
+[data-theme='neon'] .badge.bg-sky-500\/20 { background: #0369a1; color: #e0f2fe; }
+[data-theme='neon'] .badge.bg-emerald-500\/20 { background: #047857; color: #d1fae5; }
+[data-theme='neon'] .badge.bg-yellow-500\/20 { background: #a16207; color: #fef9c3; }
+[data-theme='neon'] .badge.bg-rose-500\/20 { background: #be123c; color: #ffe4e6; }
 
 [data-theme='neon'] .icon-btn {
   color: var(--text-subtle);
@@ -400,4 +423,17 @@
 [data-theme='neon'] main .comic-page-title {
   color: var(--neon-white);
   text-shadow: 0 0 12px rgba(34, 211, 238, 0.8), 0 0 28px rgba(232, 121, 249, 0.5), 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* ---- TITRES DE BIBLIOTHÈQUES SUR UNE SEULE LIGNE (ex. « Mes Livres / Magazines »,
+     « Mes Jeux de Rôle / Plateau ») : white-space: nowrap + taille légèrement
+     réduite (clamp plafonné à 1.75rem, sous la md:text-3xl d'origine de 1.875rem)
+     + interlettrage ramené à 0 (le corps porte 0.01em) — le titre tient proprement
+     sur UNE ligne, sans retour ni débordement, quelle que soit la largeur.
+     Spécificité 0,2,1 > utilitaires text-2xl / md:text-3xl des composants. ---- */
+[data-theme='neon'] main .cb-page-title,
+[data-theme='neon'] main .comic-page-title {
+  white-space: nowrap;
+  letter-spacing: 0;
+  font-size: clamp(1.3rem, 0.9rem + 2vw, 1.75rem);
 }

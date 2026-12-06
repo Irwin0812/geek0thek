@@ -707,6 +707,9 @@ module.exports = {
   fetchBookByQuery,
   // Recherche texte MULTI-résultats — modale « Remplir via ISBN / mots-clés »
   searchVolumesMany,
+  // Recherche brute (réponse JSON complète, cache TTL inclus) — utilisée par
+  // seriesService.js pour le COMPTAGE des volumes publiés d'une série.
+  searchVolumes,
   // Accès à la clé API (utilitaires de diagnostic / tests)
   getApiKey,
   hasApiKey,

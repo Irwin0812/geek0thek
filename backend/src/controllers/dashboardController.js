@@ -8,6 +8,10 @@
 const { query } = require('../config/db');
 const { toVinylDto } = require('./vinylController');
 const { toComicDto } = require('./comicController');
+const { toVideoGameDto } = require('./gameController');
+const { toBookMagazineDto } = require('./bookMagazineController');
+const { toTabletopDto } = require('./tabletopController');
+const { toMovieSeriesDto } = require('./movieSeriesController');
 
 /**
  * AGGREGATION DASHBOARD — « Dernier ajout » GLOBAL (tous médias confondus).
@@ -15,11 +19,12 @@ const { toComicDto } = require('./comicController');
  * ARCHITECTURE ÉVOLUTIVE : chaque type de médias est décrit par une simple
  * ENTRÉE DU REGISTRE MEDIA_SOURCES ci-dessous (table source, alias SQL,
  * colonne DATE D'AJOUT métier et fabrique du DTO normalisé). Les
- * bibliothèques livrées sont `vinyls` (Disques) et `comics` (BD) ; les
- * futures — `books` (Livres), `board_games` (Jeux de Rôle / Plateaux) et
- * `video_games` (Jeux vidéo) — se brancheront en DÉCOMMENTANT une ligne
- * chacune : l'UNION du dernier ajout global et les compteurs les intègrent
- * automatiquement, sans toucher au reste du contrôleur.
+ * bibliothèques livrées sont `vinyls` (Disques), `comics` (BD),
+ * `video_games` (Jeux vidéo), `books_magazines` (Livres & Magazines) et
+ * `tabletop_games` (Jeux de Rôle / Plateaux) ; une bibliothèque future se
+ * branche en AJOUTANT une ligne au registre : l'UNION du dernier ajout global
+ * et les compteurs l'intègrent automatiquement, sans toucher au reste du
+ * contrôleur.
  *
  * Garanties d'intégrité :
  *  - une source dont la TABLE N'EXISTE PAS ENCORE est écartée de l'UNION
@@ -77,9 +82,14 @@ const MEDIA_SOURCES = [
   //     video_games -> platform   (Plateforme)
   // Les sources sont écartées automatiquement tant que la table est absente.
   // ------------------------------------------------------------
-  // { key: 'books', label: 'Livres', table: 'books', alias: 'b', addedDateColumn: 'added_date', toDto: toBookDto },
-  // { key: 'boardGames', label: 'Jeux de Rôle/Plateaux', table: 'board_games', alias: 'g', addedDateColumn: 'added_date', toDto: toBoardGameDto },
-  // { key: 'videoGames', label: 'Jeux vidéo', table: 'video_games', alias: 'vg', addedDateColumn: 'added_date', toDto: toVideoGameDto },
+  { key: 'books', label: 'Livres & Magazines', table: 'books_magazines', alias: 'bm', addedDateColumn: 'added_date', toDto: toBookMagazineDto },
+  // JEUX DE RÔLE / PLATEAUX (table tabletop_games, migration « tabletop_games.table ») :
+  // champ « Nom » de la tuile = publisher (éditeur / maison d'édition).
+  { key: 'boardGames', label: 'Jeux de Rôle/Plateaux', table: 'tabletop_games', alias: 'tg', addedDateColumn: 'added_date', toDto: toTabletopDto },
+  { key: 'videoGames', label: 'Jeux vidéo', table: 'video_games', alias: 'vg', addedDateColumn: 'added_date', toDto: toVideoGameDto },
+  // FILMS & SÉRIES (table movies_series, migration « movies_series.table ») :
+  // champ « Nom » de la tuile = director_or_creator (réalisateur / créateur).
+  { key: 'movies', label: 'Films & Séries', table: 'movies_series', alias: 'ms', addedDateColumn: 'added_date', toDto: toMovieSeriesDto },
 ];
 
 /** Convertit une valeur DATE métier (Date local de pg, chaîne ISO…) en « YYYY-MM-DD ». */

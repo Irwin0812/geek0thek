@@ -1,6 +1,6 @@
 {
   "name": "geek0thek-backend",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "API REST de la médiathèque de Geek0thek (Express + PostgreSQL)",
   "main": "src/server.js",
   "scripts": {

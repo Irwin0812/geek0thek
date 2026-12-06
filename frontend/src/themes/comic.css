@@ -9,26 +9,47 @@
    Même logique de variables que les autres thèmes.
    ============================================================ */
 
-/* ------------------------------------------------------------
-   TYPOGRAPHIE LOCALE (@font-face) — EXCLUSIF AU THEME « BD » :
-     - Super Comic -> UNIQUE police du thème, appliquée de force à 100 % des
-       textes (titres, sous-titres, menus, tableaux, boutons, modales, tuiles
-       et footer) via la règle globale [data-theme='comic'] * ci-dessous +
-       héritage depuis --app-font sur le body.
-    La .ttf est servie par le backend depuis ./uploads (volume local) sous
-    /uploads/fonts/... — même mécanisme que le theme « Médiathèque »
-    (cf. @font-face de library.css). Aucune règle ne touche les autres themes :
-    tout est scellé sous [data-theme='comic'].
-   ------------------------------------------------------------ */
-/* Police « Super Comic » : UNIQUE police du thème « Bande Dessinée ». La .ttf
-   est servie par le backend depuis ./uploads (volume local) sous
-   /uploads/fonts/... — même mécanisme que le theme « Médiathèque ». */
+/* ============================================================
+   TYPOGRAPHIE LOCALE « SUPER COMIC » — EXCLUSIVE À LA NAVBAR ET AU
+   FOOTER du thème « Bande Dessinée ».
+   Fichier : uploads/fonts/super_comic_3/Super Comic.ttf (dépôt git,
+   exception .gitignore uploads/fonts/), servi par le backend sous
+   /uploads/fonts/... — même mécanisme que les autres thèmes
+   (cf. @font-face de vinyl.css / neon.css / library.css).
+   SCELLÉ sous [data-theme='comic'] : aucun autre thème n'est touché,
+   et le reste du contenu central est en « Matcha Style » (cf. ci-dessous).
+   ============================================================ */
 @font-face {
   font-family: 'Super Comic';
   src: url('/uploads/fonts/super_comic_3/Super%20Comic.ttf') format('truetype');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
+}
+
+/* ============================================================
+   TYPOGRAPHIE LOCALE « MATCHA STYLE » — EXCLUSIVE AU THÈME « BANDES
+   DESSINÉES » : police de l'ensemble de l'interface du thème (posée sur
+   --app-font, héritée par le body et tous les éléments), SAUF la NAVBAR
+   (.cb-navbar) et le FOOTER (.cb-footer) qui conservent « Super Comic »
+   (règle plus spécifique ci-dessous, 'Super Comic' en tête de la pile).
+   Fichier : frontend/public/fonts/MatchaStyle.ttf → servi sous
+   /fonts/MatchaStyle.ttf par Vite dev et le build (embarqué dans le
+   build Docker). SCELLÉ sous [data-theme='comic'] : aucun autre thème
+   n'est touché — en particulier PAS le thème « Comic Books »
+   ([data-theme='comic-books'], cf. themes/comic-books.css, intact).
+   ============================================================ */
+@font-face {
+  font-family: 'Matcha Style';
+  src: url('/fonts/MatchaStyle.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+[data-theme='comic'] .cb-navbar,
+[data-theme='comic'] .cb-footer {
+  font-family: 'Super Comic', var(--app-font);
 }
 
 [data-theme='comic'] {
@@ -53,7 +74,10 @@
   --ring: rgba(29, 78, 216, 0.3);
   --shadow-color: #191105; /* ombre « case » : noir franc */
   --card-radius: 0.5rem;
-  --app-font: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+  /* Police du thème : « Matcha Style » (cf. @font-face ci-dessus) —
+     héritée par le body et l'ensemble de l'interface du thème ; la NAVBAR
+     et le FOOTER conservent « Super Comic » (règle plus spécifique). */
+  --app-font: 'Matcha Style', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
   --body-font-weight: 500; /* corps texte renforcé : ton « BD » */
   --body-letter-spacing: 0.01em;
   --input-bg: #fffdf5;
@@ -77,6 +101,20 @@
   --card-bg: rgba(25, 17, 5, 0.8);
   --card-border: #191105;
   --card-blur: 8px; /* léger flou « verre » (backdrop-blur) derrière les cartes */
+  /* Fond OPAQUE dédié aux modales (Export/Import, etc.) : ENCRE NOIRE opaque —
+     aucune transparence sur bg_bd.jpg, prioritaire sur --card-bg translucide. */
+  --export-modal-bg: #191105;
+  /* Surfaces 100 % OPAQUES des menus déroulants de la Navbar (collections,
+     profil/thème/langue) et du menu mobile : aucune transparence ni flou. */
+  --navbar-dropdown-bg: #191105;
+  /* Fond OPAQUE du menu mobile (lg:hidden) : encre profonde pleine, sans transparence. */
+  --navbar-mobile-menu-bg: #191105;
+  /* Fond OPAQUE dédié au panneau de la modale « Incarner un utilisateur ». */
+  --impersonate-modal-bg: #191105;
+  /* Fond 100 % OPAQUE du menu « OPTIONS D'AFFICHAGE » (⚙ ViewToolbar, panneau
+     PORTALÉ dans <body>) : encre pleine du thème — aucune transparence ni
+     flou, les cartes / la photo de fond ne transparaissent plus. */
+  --options-panel-bg: #191105;
   /* Ombres décalées sans flou = esprit « case de BD ».
      Bordures épaisses appliquées via .card / .btn / .input ci-dessous. */
   --card-shadow: 5px 5px 0 0 #191105;
@@ -198,6 +236,28 @@
   box-shadow: var(--card-shadow);
 }
 
+/* ============================================================
+   MODALE « EXPORTER / IMPORTER » — lisibilité des ONGLETS (Export JSON /
+   Export CSV / Import JSON / Import CSV) sur l'encre noire opaque de la
+   modale. L'onglet ACTIF porte un fond CLAIR / ACCENTUÉ vif + texte ENCRE
+   foncé (contraste élevé, jamais de texte foncé sur fond sombre) ; l'onglet
+   INACTIF est ré-ancré à la crème du thème (le gris froid slate-400 d'origine
+   serait faible sur l'encre). Les couleurs sont des hex OPAQUES en !important :
+   elles écrasent les utilitaires Tailwind du JSX et toute règle de thème.
+   Scellé sous [data-theme='comic'] + .export-import-modal : aucune autre page
+   n'est touchée.
+   ============================================================ */
+[data-theme='comic'] .export-import-modal [role='tab'][aria-selected='true'] {
+  background: #f2d94e !important; /* jaune « splash » vif de la charte */
+  color: #191105 !important;      /* ENCRE NOIRE — contraste maximal sur le fond clair */
+}
+[data-theme='comic'] .export-import-modal [role='tab']:not([aria-selected='true']) {
+  color: #f6eec2;                 /* crème du thème (au lieu de slate-400) */
+}
+[data-theme='comic'] .export-import-modal [role='tab']:not([aria-selected='true']):hover {
+  color: #ffffff;
+}
+
 [data-theme='comic'] .badge {
   background: var(--bg-raised);
   color: var(--text-muted);
@@ -227,105 +287,14 @@
 }
 
 /* ============================================================
-   TYPOGRAPHIE LOCALE — EXCLUSIF AU THEME « BD » (data-theme='comic')
-   UNE SEULE police locale (@font-face en tête de fichier) :
-     - Super Comic → UNIQUE police du thème, appliquée de force à 100 % des
-       textes (titres, sous-titres, menus, tableaux, boutons, modales, tuiles
-       et footer) — cf. règle globale ci-dessous + héritage via --app-font
-       sur le body.
-    SCELLÉ sous [data-theme='comic'] : aucun autre thème n'est touché.
-    ============================================================ */
-
-/* ---- 0) RÈGLE GLOBALE : SUPER COMIC À 100 % DES TEXTES DU THÈME ----
-   Application de force à TOUS les éléments du conteneur du thème (racine
-   [data-theme='comic'] = <html>) : aucun texte ne peut échapper à la règle,
-   y compris les éléments sans classe (modales, tableaux, listes, portails
-   React) — !important requis pour l'emporter sur les styles inline et les
-   classes utilitaires. Les caractères accentués français (é, è, à, ê, ç…)
-   sont couverts par la .ttf (cmap vérifiée). */
-[data-theme='comic'] * {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif !important;
-}
-
-/* ---- 1) NAVBAR + FOOTER : SUPER COMIC (barres haute et basse) ---- */
-[data-theme='comic'] .cb-navbar,
-[data-theme='comic'] .cb-footer {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Lettrage du nom de marque GEEK0THEK (logo) : SUPER COMIC. */
-[data-theme='comic'] .cb-navbar .cb-logo {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Liens de la barre haute (desktop + mobile) : SUPER COMIC. */
-[data-theme='comic'] .cb-navbar .cb-nav-link {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Menus / sous-menus de la barre (panneaux flottants : profil, thème, langue,
-   « Autres Collections », « Utilisateurs », « Bibliothèques partagées »…) :
-   SUPER COMIC — le lettrage de la barre s'étend à ses menus. */
-[data-theme='comic'] .cb-navbar .card a,
-[data-theme='comic'] .cb-navbar .card button,
-[data-theme='comic'] .cb-navbar .card p {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* ---- 1bis) MENUS DÉROULANTS + BOUTONS : SUPER COMIC ---- */
-/* Boutons de l'application (dont « Ajouter un média » du Dashboard) :
-   SUPER COMIC. Les variantes .btn-primary / .btn-ghost / .btn-danger héritent
-   des styles .btn via @apply (pas de classe .btn dans le DOM) → ciblées ici. */
-[data-theme='comic'] .btn,
-[data-theme='comic'] .btn-primary,
-[data-theme='comic'] .btn-ghost,
-[data-theme='comic'] .btn-danger {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Contenu des menus déroulants (panneaux flottants [role='menu'] — ex. :
-   menu « Ajouter un média » du Dashboard) : SUPER COMIC. */
-[data-theme='comic'] [role='menu'],
-[data-theme='comic'] [role='menu'] a,
-[data-theme='comic'] [role='menu'] button,
-[data-theme='comic'] [role='menu'] p,
-[data-theme='comic'] [role='menu'] span {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* ---- 1ter) TUILES : SUPER COMIC (écriture à l'intérieur de toutes les tuiles) ---- */
-[data-theme='comic'] [data-card],
-[data-theme='comic'] [data-card] h3,
-[data-theme='comic'] [data-card] p,
-[data-theme='comic'] [data-card] span,
-[data-theme='comic'] [data-card] a,
-[data-theme='comic'] [data-card] button {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* ---- 2) TITRES + PAGES : SUPER COMIC (Disques, BD, Profil, admin, futures collections) ---- */
-/* Titres de pages (h1 « Mes Disques » / « Mes BD » / « Utilisateurs » /
-   « Mon profil » / titres des pages d'ajout…) + sous-titres de section. */
-[data-theme='comic'] .cb-page-title,
-[data-theme='comic'] .comic-page-title {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Message de bienvenue du Dashboard (« Bonjour, xxx ») : SUPER COMIC. */
-[data-theme='comic'] .comic-greeting {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Titres de groupe niveau 2 (Artiste / Série) : SUPER COMIC. */
-[data-theme='comic'] .cb-group-title {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
-
-/* Sous-titres de section du Dashboard (« Disques » / « Bandes dessinées ») :
-   SUPER COMIC — cohérence avec les titres de pages. */
-[data-theme='comic'] main section h3 {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
-}
+   TYPOGRAPHIE — EXCLUSIF AU THEME « BD » (data-theme='comic') :
+   police « Matcha Style » sur l'ensemble de l'interface du thème
+   (héritage via --app-font sur le body, cf. variables du thème
+   ci-dessus) ; NAVBAR (.cb-navbar) et FOOTER (.cb-footer) exclus —
+   ils conservent « Super Comic » (cf. règle plus spécifique en tête
+   de fichier). SCELLÉ sous [data-theme='comic'] : aucun autre thème
+   n'est touché (thème « Comic Books » intact).
+   ============================================================ */
 
 /* ============================================================
    OBJECTIF 3 — COULEURS & CONTRASTES VIBRANTS « BD »
@@ -371,6 +340,16 @@
   }
 }
 
+/* ---- NOM D'UTILISATEUR SURLIGNÉ (« Bonjour, iTHome ») : le prénom portait un
+   style inline color: var(--accent-soft) = BLEU COMIC (#1d4ed8) — illisible sur
+   le fond BD tamisé. Remplacé par le JAUNE VIF moutarde de « Bonjour, », avec
+   le même contour / ombrage bleu roi + ombre dure (hérités de .comic-greeting) :
+   contraste maximal, parfaitement lisible. !important indispensable pour
+   l'emporter sur le style inline du JSX (Dashboard.jsx). */
+[data-theme='comic'] .comic-greeting span {
+  color: var(--cb-mustard) !important;
+}
+
 /* ---- TEXTES : TITRES PRINCIPAUX DES PAGES (.cb-page-title / .comic-page-title)
    + TITRES DE GROUPE (.cb-group-title) : JAUNE VIF + CONTOUR / OMBRAGE BLEU ROI
    (royal blue #4169E1) + LÉGER DÉCALAGE CARTOON — exactement le même style que
@@ -401,12 +380,34 @@
    les titres principaux (« Mes Disques » / « Mes BD »…) débordaient ou leurs
    glyphes se chevauchaient (contour 2.5px + ombre dure 4px). Taille réduite
    (1.375rem au lieu de 1.875rem) + interlettrage léger + hauteur de ligne
-   resserrée : aucun chevauchement, alignement propre sur une seule ligne. */
+   resserrée : aucun chevauchement, alignement propre sur une seule ligne.
+   TAILLE +2 PT (≈ +2.67 px) demandée pour le thème « Bande Dessinée » :
+   1.375rem → 1.5419rem (taille affichée effective du thème + 2 points). */
 [data-theme='comic'] .cb-page-title,
 [data-theme='comic'] .comic-page-title {
-  font-size: 1.375rem;
+  font-size: 1.5419rem; /* 1.375rem + 2 pt */
   line-height: 1.25;
   letter-spacing: 0.01em;
+}
+
+/* ---- EN-TÊTES DE BIBLIOTHÈQUES SUR UNE SEULE LIGNE (thème « Bandes
+    Dessinées » UNIQUEMENT) : les titres longs « MES JDR / PLATEAU » et
+    « MES LIVRES / MAGAZINES » retournaient sur deux lignes sous la police
+    Matcha Style (display large), contrairement à « MES FILMS / SÉRIES ».
+    white-space: nowrap + taille fluide clamp() plafonnée à 1.5419rem (= la
+    taille du thème ci-dessus, réduite automatiquement sous ~768 px) : le
+    titre tient sur UNE ligne horizontale à toutes les largeurs, comme
+    « MES FILMS / SÉRIES ». Ciblage .lib-coll h1 (spécificité 0,2,1 > règle
+    .cb-page-title ci-dessus 0,1,1 et > utilitaires text-2xl / md:text-3xl) :
+    UNIQUEMENT les titres des pages de collections (« MES JDR / PLATEAU »,
+    « MES LIVRES / MAGAZINES », « MES FILMS / SÉRIES », « MES DISQUES »,
+    « MES BD », « MES JEUX VIDÉO » + bibliothèque partagée). SCELLÉ sous
+    [data-theme='comic'] : le thème « Comic Books » ([data-theme='comic-books'])
+    et tous les autres thèmes restent intacts. */
+[data-theme='comic'] .lib-coll h1 {
+  white-space: nowrap;
+  font-size: clamp(1.05rem, 0.7rem + 1.8vw, 1.5419rem);
+  line-height: 1.2;
 }
 
 /* ---- BARRE DE NAVIGATION HAUTE (.cb-navbar) : NOIR PROFOND + bande vibrante.
@@ -485,43 +486,161 @@
 }
 
 /* ============================================================
-   SUPER COMIC — LECTURE DES DONNÉES (thème « Bande dessinée ») :
-   police locale Super Comic (cf. @font-face en tête de fichier) pour
-   les éléments de données du thème, scellés sous [data-theme='comic'] :
-     - listes de données : lignes des collections (vue liste — ItemList.jsx)
-       + tableaux de gestion (ex. « Utilisateurs ») ;
-     - sous-titres de tableaux (lignes d'en-tête <thead> / <th>) ;
-     - libellés de formulaires (.label) — modales d'import / création
-       (Ajouter un disque / une BD, création de compte…) ;
-     - badges de rôles / statuts (.badge — admin/user, actif/désactivé,
-       collection publique/privée, genres, années…).
-   SCELLÉ sous [data-theme='comic'] : aucun autre thème n'est touché.
+   GARDE-FOUS ANTI-DÉBORDEMENT :
+   les textes, badges, boutons (MODIFIER / SUPPRIMER), titres et
+   compteurs restent ALIGNÉS et ne débordent JAMAIS de leur conteneur.
+   Aucune couleur / bordure / dégradé / ombre n'est modifié — uniquement la
+   gestion du débordement horizontal (les utilitaires truncate / line-clamp du
+   JSX restent actifs ; ces règles sont un filet de sécurité supplémentaire).
    ============================================================ */
 
-/* Listes de données : lignes des collections (vue liste) + tableaux. */
-[data-theme='comic'] ul li article,
-[data-theme='comic'] ul li article span,
-[data-theme='comic'] ul li article p,
-[data-theme='comic'] ul li article h3,
-[data-theme='comic'] table,
-[data-theme='comic'] table td,
-[data-theme='comic'] table th {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+/* Titres de tuiles : jamais de débordement horizontal sur les mots très longs. */
+[data-theme='comic'] .card[data-card] h3,
+[data-theme='comic'] li article.card h3 {
+  overflow-wrap: break-word;
 }
 
-/* Sous-titres de tableaux : en-têtes de colonnes. */
-[data-theme='comic'] thead,
-[data-theme='comic'] thead th {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+/* Boutons d'action des tuiles (MODIFIER / SUPPRIMER) : une seule ligne, jamais
+   de débordement — le texte est tronqué avec ellipsis si la police large dépasse
+   la largeur disponible ; min-width:0 laisse le flex rétrécir proprement. */
+[data-theme='comic'] .card[data-card] button,
+[data-theme='comic'] li article.card button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
-/* Libellés de formulaires (modales d'import / création + pages). */
-[data-theme='comic'] .label {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+/* Badges (genre / série / statut) : pastille sur une seule ligne tronquée,
+   jamais de débordement du conteneur. */
+[data-theme='comic'] .card[data-card] .badge,
+[data-theme='comic'] li article.card .badge {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
-/* Badges de rôles / statuts (rôles admin/user, statuts actif/désactivé,
-   collection publique/privée, genres, années…). */
-[data-theme='comic'] .badge {
-  font-family: 'Super Comic', 'Trebuchet MS', ui-sans-serif, system-ui, sans-serif;
+/* Compteurs (« X albums », « X disques ») : une seule ligne, pas de retour. */
+[data-theme='comic'] .collection-badge {
+  white-space: nowrap;
+}
+
+/* ============================================================
+   TITRES & SOUS-TITRES — TAILLE +2 PT (≈ +2.67 px), EXCLUSIF AU THÈME
+   « BANDE DESSINÉE » : les titres et sous-titres des pages de
+   bibliothèques (« Mes Disques », « Astérix », lignes de compteurs /
+   auteurs) et du Dashboard (« DERNIERS AJOUTS », « Disques », « Jeux
+   vidéo »…) gagnent 2 points de taille. Les tailles d'origine sont
+   celles des utilitaires Tailwind du JSX (text-2xl = 1.5rem, text-3xl =
+   1.875rem, text-xl = 1.25rem, text-lg = 1.125rem, text-sm = 0.875rem) :
+   +2.67 px sur chacune. SCELLÉ sous [data-theme='comic'] : aucun autre
+   thème n'est touché.
+   ============================================================ */
+
+/* Titres de pages de bibliothèques (« Mes Disques », « Mes BD »…) :
+   +2 pt déjà porté par la règle de taille ci-dessus (1.375rem →
+   1.5419rem, taille affichée effective du thème). */
+
+/* Titres de groupe / série (« Astérix ») — text-xl = 1.25rem → 1.3747rem. */
+[data-theme='comic'] .cb-group-title {
+  font-size: 1.3747rem; /* text-xl + 2 pt */
+}
+
+/* Sous-titres de compteur / auteurs sous les titres de groupe
+   (« 2 albums sur 14 albums — René Goscinny, Albert Uderzo ») :
+   text-sm = 0.875rem → 0.9997rem. */
+[data-theme='comic'] .cb-group-title + p {
+  font-size: 0.9997rem; /* text-sm + 2 pt */
+}
+
+/* Badge compteur de collection (« 11 artistes — 18 disques ») :
+   0.8125rem → 0.9372rem. */
+[data-theme='comic'] .collection-badge {
+  font-size: 0.9372rem; /* + 2 pt */
+}
+
+/* Dashboard — titre de section « DERNIERS AJOUTS » (h2) : sous le thème
+   « Bande Dessinée » il est en text-lg = 1.125rem → 1.2497rem (+2 pt), puis
+   +1 pt (≈ +1.33 px) sur sa taille actuelle → calc(1.2497rem + 1.33px).
+   Rendu couleur/ombre : texte BLANC NET + contour noir + ombrage noir dur
+   multi-directionnel — même style contrasté que les sous-titres de séries /
+   collections (cf. .cb-group-title + p ci-dessous). */
+[data-theme='comic'] .lib-dash h2 {
+  font-size: calc(1.2497rem + 1.33px); /* taille actuelle (+2 pt) + 1 pt */
+  color: #ffffff; /* texte BLANC NET… */
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.9); /* …sur CONTOUR NOIR (liseré) */
+  paint-order: stroke fill; /* l'ombrage noir passe derrière le texte blanc */
+  text-shadow:
+    -1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    -1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    2.5px 2.5px 0 rgba(0, 0, 0, 0.55); /* OMBRE NOIRE nette multi-directionnelle */
+}
+
+/* Dashboard — sous-titres de sections « Derniers ajouts » (« Disques »,
+   « Jeux vidéo », « Livres / Magazines »…) : text-xl = 1.25rem →
+   1.3747rem (+2 pt), puis +1 pt (≈ +1.33 px) sur leur taille actuelle →
+   calc(1.3747rem + 1.33px). Sélecteur ciblé sur la rangée d'en-tête de
+   section (div.mb-3) : le h3 de la modale de détail (rendue inline dans
+   .lib-dash) et le titre du bandeau vide ne sont PAS touchés.
+   Rendu couleur/ombre : texte BLANC NET + contour noir + ombrage noir dur
+   multi-directionnel — même style contrasté que les sous-titres de séries /
+   collections (cf. .cb-group-title + p ci-dessous). */
+[data-theme='comic'] .lib-dash .mb-3 > h3 {
+  font-size: calc(1.3747rem + 1.33px); /* taille actuelle (+2 pt) + 1 pt */
+  color: #ffffff; /* texte BLANC NET… */
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.9); /* …sur CONTOUR NOIR (liseré) */
+  paint-order: stroke fill; /* l'ombrage noir passe derrière le texte blanc */
+  text-shadow:
+    -1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    -1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    2.5px 2.5px 0 rgba(0, 0, 0, 0.55); /* OMBRE NOIRE nette multi-directionnelle */
+}
+
+/* ============================================================
+   LISIBILITÉ DES SOUS-TITRES DE SÉRIES / COLLECTIONS : le texte GRIS
+   TROP TERNE (text-slate-400) des lignes de détail sous les titres de
+   groupe (« 2 albums sur 14 albums — René Goscinny, Albert Uderzo »)
+   passe au style contrasté des sous-titres principaux de bibliothèque
+   (cf. .collection-badge : texte BLANC NET + ombrage noir dur
+   multi-directionnel) — parfaitement lisible sur l'arrière-plan BD.
+   SCELLÉ sous [data-theme='comic'].
+   ============================================================ */
+[data-theme='comic'] .cb-group-title + p {
+  color: #ffffff;
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.9);
+  paint-order: stroke fill; /* l'ombrage noir passe derrière le texte blanc */
+  text-shadow:
+    -1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px -1.5px 0 rgba(0, 0, 0, 0.9),
+    -1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    1.5px 1.5px 0 rgba(0, 0, 0, 0.9),
+    2.5px 2.5px 0 rgba(0, 0, 0, 0.55);
+}
+
+/* ============================================================
+   TUILES VIDES D'AJOUT RAPIDE DU DASHBOARD (« + Ajouter un
+   Livre/Magazine », « + Ajouter un JdR/Plateau ») : OPAcITÉ RENFORCÉE.
+   Le fond translucide d'origine (color-mix --bg-elevated 45 %) laissait
+   l'arrière-plan BD transparaître excessivement. Fond sombre quasi opaque
+   (encre #191105 à 85 % ≈ bg-slate-900/85) + texte / icône clairs
+   contrastés — lisibilité parfaite par-dessus le fond BD. Le bouton ghost
+   est le SEUL <button> portant .recent-card (les cartes réelles sont des
+   <article class="card">) : sélecteur précis, aucune autre tuile touchée.
+   !important : les styles inline au repos ET les surcouches de survol
+   (onMouseEnter / onMouseLeave du JSX) sont écrasés. SCELLÉ sous
+   [data-theme='comic'].
+   ============================================================ */
+[data-theme='comic'] button.recent-card {
+  background-color: rgba(15, 23, 42, 0.85) !important; /* bg-slate-900/85 */
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+}
+/* Icône « + » (chip circulaire) : liseré clair contrasté sur le fond sombre. */
+[data-theme='comic'] button.recent-card > span {
+  border-color: rgba(255, 255, 255, 0.6) !important;
 }

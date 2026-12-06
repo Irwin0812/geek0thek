@@ -5,129 +5,203 @@
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../services/api.js'
-import {
-  ArrowLeftRight,
-  Download,
-  Upload,
-  FileSpreadsheet,
-  Table2,
-  Database,
-  RefreshCw,
-  CircleCheck,
-  CircleX,
-  TriangleAlert,
-  Info,
-  Save,
-} from 'lucide-react'
 
 /**
- * Modale « Exporter / Importer » (menu du profil) : DEUX onglets.
+ * Boîte de dialogue « Exporter / Importer » (menu déroulant de l'avatar) :
+ * sauvegarde & migration de la bibliothèque de l'utilisateur connecté, avec
+ * DEUX formats et QUATRE onglets :
  *
- *  - ONGLET « Exporter » :
- *      • JSON — sauvegarde COMPLÈTE ET RELATIONNELLE de la collection
- *        (disques + BD + entités Artistes/Séries + métadonnées) : restauration
- *        fidèle ou migration vers une autre instance ;
- *      • CSV  — un fichier par bibliothèque (Disques / BD), lisible par
- *        Excel / Google Sheets / LibreOffice (BOM UTF-8, en-têtes canoniques).
+ *  - ONGLET « Export JSON » — téléchargement d'une sauvegarde COMPLÈTE &
+ *    RELATIONNELLE (GET /api/export/json -> Blob JSON) : disques, BD, artistes
+ *    et séries avec leurs liens, pour une restauration fidèle.
+ *  - ONGLET « Export CSV » — téléchargement d'une archive ZIP de fichiers CSV
+ *    (GET /api/export/csv -> Blob ZIP : vinyls.csv, comics.csv, artists.csv,
+ *    series.csv) pour manipulation dans Excel / Google Sheets / LibreOffice.
+ *  - ONGLET « Import JSON » — sélection d'un fichier JSON exporté depuis
+ *    Geek0thek, parsé côté client puis envoyé à POST /api/import/json.
+ *  - ONGLET « Import CSV » — sélection d'UN fichier CSV (l'un des quatre de
+ *    l'archive ZIP), parsé côté client (RFC 4180), puis ASSOCIATION des
+ *    colonnes du fichier aux champs attendus (selects) avant envoi à
+ *    POST /api/import/csv. Les en-têtes d'export sont identiques aux cibles
+ *    de mapping : un fichier non modifié se pré-remplit automatiquement.
  *
- *  - ONGLET « Importer » :
- *      • JSON — fichier de sauvegarde complet ; mode « Ajouter » (merge) ou
- *        « Remplacer » (efface d'abord la collection) ;
- *      • CSV  — fichier par bibliothèque avec UI de CORRESPONDANCE DES
- *        COLONNES : le CSV est parsé côté client, l'utilisateur associe chaque
- *        champ cible à une colonne source (auto-associée au chargement), puis
- *        les lignes mappées sont envoyées au backend qui valide + insère.
- *
- * Aucune dépendance ajoutée : parseur / sérialiseur CSV écrits ici en interne.
+ * Règles affichées : l'import est un AJOUT (jamais de mise à jour ni de
+ * suppression) ; les doublons bloquants (code-barres / ISBN) sont sautés et
+ * comptés dans le résultat.
  */
 
-// ------------------------------------------------------------
-// Champs CANONIQUES des exports CSV (mêmes clés snake_case que le backend —
-// un export est réimportable tel quel, auto-associé par le mapping ci-dessous).
-// ------------------------------------------------------------
-const VINYL_FIELDS = [
-  'artist', 'title', 'track_count', 'tracklist', 'genre', 'label', 'release_date',
-  'barcode', 'mbid', 'discogs_release_id', 'discogs_url', 'lastfm_url',
-  'cover_url', 'artist_image', 'acquired_date', 'notes',
-  'disc_type', 'is_special_edition', 'is_picture_disc', 'disks_count', 'color',
-]
-
-const COMIC_FIELDS = [
-  'title', 'series', 'tome_number', 'authors', 'illustrators', 'publisher',
-  'release_date', 'genre', 'isbn', 'synopsis', 'condition',
-  'is_special_edition', 'is_signed', 'added_date', 'cover_url', 'series_image',
-]
-
-// Champs OBLIGATOIRE par bibliothèque (l'import les exige dans le mapping).
-const REQUIRED_FIELDS = { vinyls: ['artist', 'title'], comics: ['title', 'authors', 'publisher'] }
-
-/** Normalise un en-tête CSV pour l'auto-association : minuscules, sans
- *  ponctuation / espaces (ex. « Release Date » -> « releasedate »). */
-function normalizeHeader(value) {
-  return String(value || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]/g, '')
+// Cibles du mapping d'import CSV par entité — clés IDENTIQUES aux en-têtes
+// des fichiers CSV exportés (cf. backend/src/controllers/exportController.js),
+// ce qui rend le cycle export -> édition -> import réversible sans re-mapping.
+const TARGET_FIELDS = {
+  vinyls: [
+    { key: 'artist', required: true },
+    { key: 'title', required: true },
+    { key: 'genre' },
+    { key: 'label' },
+    { key: 'release_date' },
+    { key: 'barcode' },
+    { key: 'acquired_date' },
+    { key: 'track_count' },
+    { key: 'tracklist' },
+    { key: 'disc_type' },
+    { key: 'is_special_edition' },
+    { key: 'is_picture_disc' },
+    { key: 'discs_count' },
+    { key: 'color' },
+    { key: 'notes' },
+  ],
+  comics: [
+    { key: 'title', required: true },
+    { key: 'series' },
+    { key: 'tome_number' },
+    { key: 'authors', required: true },
+    { key: 'illustrators' },
+    { key: 'publisher', required: true },
+    { key: 'release_date' },
+    { key: 'genre' },
+    { key: 'isbn' },
+    { key: 'added_date' },
+    { key: 'is_special_edition' },
+    { key: 'is_signed' },
+    { key: 'synopsis' },
+  ],
+  games: [
+    { key: 'title', required: true },
+    { key: 'platform' },
+    { key: 'developer' },
+    { key: 'publisher' },
+    { key: 'release_year' },
+    { key: 'genre' },
+    { key: 'format' },
+    { key: 'collection' },
+    { key: 'status' },
+    { key: 'condition' },
+    { key: 'pegi' },
+    { key: 'source' },
+    { key: 'external_id' },
+    { key: 'steam_appid' },
+    { key: 'igdb_id' },
+    { key: 'barcode' },
+    { key: 'added_date' },
+    { key: 'notes' },
+  ],
+  books: [
+    { key: 'title', required: true },
+    { key: 'entry_type' },
+    { key: 'series_or_magazine' },
+    { key: 'issue_number' },
+    { key: 'periodicity' },
+    { key: 'publication_date' },
+    { key: 'release_year' },
+    { key: 'author_or_publisher' },
+    { key: 'isbn_issn' },
+    { key: 'genre' },
+    { key: 'format' },
+    { key: 'collection' },
+    { key: 'status' },
+    { key: 'condition' },
+    { key: 'added_date' },
+    { key: 'notes' },
+  ],
+  tabletop: [
+    { key: 'title', required: true },
+    { key: 'entry_type' },
+    { key: 'system_or_designer' },
+    { key: 'publisher' },
+    { key: 'release_year' },
+    { key: 'players_min' },
+    { key: 'players_max' },
+    { key: 'playtime_minutes' },
+    { key: 'min_age' },
+    { key: 'genre_mechanic' },
+    { key: 'format' },
+    { key: 'collection' },
+    { key: 'status' },
+    { key: 'condition' },
+    { key: 'source' },
+    { key: 'external_id' },
+    { key: 'added_date' },
+    { key: 'notes' },
+  ],
+  movies: [
+    { key: 'title', required: true },
+    { key: 'entry_type' },
+    { key: 'original_title' },
+    { key: 'director_or_creator' },
+    { key: 'release_year' },
+    { key: 'runtime_minutes' },
+    { key: 'seasons_count' },
+    { key: 'genre' },
+    { key: 'format' },
+    { key: 'collection' },
+    { key: 'status' },
+    { key: 'condition' },
+    { key: 'imdb_id' },
+    { key: 'tmdb_id' },
+    { key: 'tvmaze_id' },
+    { key: 'source' },
+    { key: 'external_id' },
+    { key: 'added_date' },
+    { key: 'notes' },
+  ],
+  artists: [
+    { key: 'name', required: true },
+    { key: 'image_url' },
+    { key: 'genre' },
+  ],
+  series: [
+    { key: 'name', required: true },
+    { key: 'image_url' },
+  ],
 }
 
-/** Associe automatiquement chaque champ cible à une colonne source :
- *  correspondance exacte (normalisée) d'abord, sinon inclusion. */
-function autoMap(headers, fields) {
-  const mapping = {}
-  const used = new Set()
-  for (const field of fields) {
-    const target = normalizeHeader(field)
-    let idx = headers.findIndex((h, i) => !used.has(i) && normalizeHeader(h) === target)
-    if (idx < 0) {
-      idx = headers.findIndex(
-        (h, i) => !used.has(i) && target.length >= 4 && normalizeHeader(h).includes(target)
-      )
-    }
-    if (idx >= 0) used.add(idx)
-    mapping[field] = idx >= 0 ? String(idx) : ''
-  }
-  return mapping
-}
+const ENTITY_KEYS = ['vinyls', 'comics', 'games', 'books', 'tabletop', 'movies', 'artists', 'series']
 
-/** Parseur CSV sans dépendance : guillemets, virgules, CRLF, BOM UTF-8.
- *  Renvoie un tableau de lignes (tableaux de chaînes). */
+/**
+ * Parseur CSV RFC 4180 minimaliste (côté client) : champs entre guillemets,
+ * guillemets échappés (« "" »), séparateur virgule, fins de ligne CRLF / LF /
+ * CR, BOM éventuel. Renvoie { headers: string[], rows: string[][] } (les
+ * lignes sont alignées sur les en-têtes ; cellules manquantes = '').
+ */
 function parseCsv(text) {
-  const s = String(text || '').replace(/^\uFEFF/, '')
-  if (!s.trim()) return []
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1) // BOM UTF-8
   const rows = []
   let row = []
-  let field = ''
+  let cell = ''
   let inQuotes = false
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
     if (inQuotes) {
-      if (c === '"') {
-        if (s[i + 1] === '"') { field += '"'; i++ } else inQuotes = false
-      } else field += c
-    } else if (c === '"') {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++ } else inQuotes = false
+      } else cell += ch
+    } else if (ch === '"') {
       inQuotes = true
-    } else if (c === ',') {
-      row.push(field); field = ''
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && s[i + 1] === '\n') i++
-      row.push(field); field = ''
-      rows.push(row); row = []
-    } else {
-      field += c
-    }
+    } else if (ch === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      row.push(cell)
+      cell = ''
+      rows.push(row)
+      row = []
+    } else cell += ch
   }
-  if (field !== '' || row.length) { row.push(field); rows.push(row) }
-  // Lignes entièrement vides ignorées.
-  return rows.filter((r) => r.some((c) => String(c).trim() !== ''))
+  if (cell !== '' || row.length > 0) { row.push(cell); rows.push(row) }
+  const nonEmpty = rows.filter((r) => r.some((c) => String(c).trim() !== ''))
+  if (nonEmpty.length === 0) return { headers: [], rows: [] }
+  const headers = nonEmpty[0].map((h) => String(h).trim())
+  const dataRows = nonEmpty.slice(1).map((r) => headers.map((_, idx) => String(r[idx] ?? '')))
+  return { headers, rows: dataRows }
 }
 
-/** Télécharge un texte en fichier (Blob + <a download>). */
-function downloadText(filename, text, mime) {
-  const blob = new Blob([text], { type: mime })
+/** Téléchargement d'un Blob côté client (a[download] + URL révoquée). */
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
@@ -138,552 +212,448 @@ function downloadText(filename, text, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Horodatage court pour les noms de fichiers (AAAA-MM-JJ). */
-function stamp() {
-  return new Date().toISOString().slice(0, 10)
-}
+const dateStamp = () => new Date().toISOString().slice(0, 10)
 
 export default function ExportImportModal({ open, onClose }) {
   const { t } = useTranslation()
 
-  // ---- onglet actif : 'export' | 'import' -------------------------------
-  const [tab, setTab] = useState('export')
+  // ---- onglet actif : 'export-json' (défaut) | 'export-csv' | 'import-json' | 'import-csv'
+  const [tab, setTab] = useState('export-json')
 
-  // ---- EXPORT -------------------------------------------------------------
-  const [exportBusy, setExportBusy] = useState(false)
-  const [exportMsg, setExportMsg] = useState(null) // { type: 'ok' | 'err', text }
+  // ---- exports -------------------------------------------------------------
+  const [exporting, setExporting] = useState(false)
 
-  // ---- IMPORT -------------------------------------------------------------
-  const [importFormat, setImportFormat] = useState('json') // 'json' | 'csv'
-  const [mode, setMode] = useState('merge')                // 'merge' | 'replace'
-  const [importBusy, setImportBusy] = useState(false)
-  const [importMsg, setImportMsg] = useState(null)         // { type: 'ok' | 'err', text }
-
-  // Import JSON : fichier lu + validé côté client.
-  const [jsonData, setJsonData] = useState(null)           // objet parsé
-  const [jsonFileName, setJsonFileName] = useState('')
+  // ---- import JSON ----------------------------------------------------------
   const jsonInputRef = useRef(null)
+  const [jsonDoc, setJsonDoc] = useState(null) // document parsé (objet)
+  const [jsonFileName, setJsonFileName] = useState('')
+  const [importingJson, setImportingJson] = useState(false)
 
-  // Import CSV : bibliothèque cible + données parsées + mapping des colonnes.
-  const [csvCollection, setCsvCollection] = useState('vinyls')
-  const [csvData, setCsvData] = useState(null)             // { headers: [], rows: [[…]] }
-  const [csvFileName, setCsvFileName] = useState('')
-  const [mapping, setMapping] = useState({})               // { champCible: 'indexColonne' | '' }
+  // ---- import CSV -----------------------------------------------------------
   const csvInputRef = useRef(null)
+  const [csvFileName, setCsvFileName] = useState('')
+  const [entityType, setEntityType] = useState('vinyls') // type de données du fichier
+  const [csvData, setCsvData] = useState(null) // { headers, rows } parsé
+  // mapping : cible (clé TARGET_FIELDS) -> nom d'en-tête du fichier ('' = ignorée)
+  const [mapping, setMapping] = useState({})
+  const [importingCsv, setImportingCsv] = useState(false)
 
-  // Réinitialisation complète à la fermeture (jamais d'état résiduel).
-  useEffect(() => {
-    if (!open) return
-    setTab('export')
-    setExportBusy(false)
-    setExportMsg(null)
-    setImportFormat('json')
-    setMode('merge')
-    setImportBusy(false)
-    setImportMsg(null)
-    setJsonData(null)
-    setJsonFileName('')
-    setCsvCollection('vinyls')
-    setCsvData(null)
-    setCsvFileName('')
-    setMapping({})
-  }, [open])
+  // ---- état partagé ---------------------------------------------------------
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null) // compteurs d'import { vinyls, comics, artists, series, skipped }
 
   if (!open) return null
 
-  const close = () => onClose()
+  const close = () => {
+    setTab('export-json')
+    setExporting(false)
+    setJsonDoc(null)
+    setJsonFileName('')
+    setImportingJson(false)
+    setCsvFileName('')
+    setEntityType('vinyls')
+    setCsvData(null)
+    setMapping({})
+    setImportingCsv(false)
+    setError('')
+    setResult(null)
+    onClose()
+  }
 
-  // ----- EXPORT -------------------------------------------------------------
+  // Changement d'onglet : on réinitialise l'erreur et le résultat (les fichiers
+  // déjà chargés sont conservés : basculer ne refait pas la lecture).
+  const switchTab = (next) => {
+    if (next === tab) return
+    setTab(next)
+    setError('')
+    setResult(null)
+  }
 
-  /** Export JSON : sauvegarde complète relationnelle -> fichier .json. */
+  // ----- EXPORTS --------------------------------------------------------------
+
   const doExportJson = async () => {
-    setExportBusy(true)
-    setExportMsg(null)
+    if (exporting) return
+    setError('')
+    setExporting(true)
     try {
-      const data = await api.exportImport.exportJson()
-      const vinyls = Array.isArray(data.vinyls) ? data.vinyls.length : 0
-      const comics = Array.isArray(data.comics) ? data.comics.length : 0
-      downloadText(`geek0thek-export-${stamp()}.json`, JSON.stringify(data, null, 2), 'application/json')
-      setExportMsg({ type: 'ok', text: t('exportImport.jsonExported', { vinyls, comics }) })
+      const blob = await api.exportImport.exportJson()
+      downloadBlob(blob, `geek0thek-library-${dateStamp()}.json`)
     } catch (err) {
-      setExportMsg({ type: 'err', text: err.message })
+      setError(err.message)
     } finally {
-      setExportBusy(false)
+      setExporting(false)
     }
   }
 
-  /** Export CSV d'une bibliothèque -> fichier .csv (BOM UTF-8). */
-  const doExportCsv = async (collection) => {
-    setExportBusy(true)
-    setExportMsg(null)
+  const doExportCsv = async () => {
+    if (exporting) return
+    setError('')
+    setExporting(true)
     try {
-      const text = await api.exportImport.exportCsv(collection)
-      downloadText(`geek0thek-${collection}-${stamp()}.csv`, text, 'text/csv;charset=utf-8')
-      setExportMsg({ type: 'ok', text: t('exportImport.csvExported', { collection: t(collection === 'vinyls' ? 'exportImport.vinylsLabel' : 'exportImport.comicsLabel') }) })
+      const blob = await api.exportImport.exportCsv()
+      downloadBlob(blob, `geek0thek-library-${dateStamp()}.zip`)
     } catch (err) {
-      setExportMsg({ type: 'err', text: err.message })
+      setError(err.message)
     } finally {
-      setExportBusy(false)
+      setExporting(false)
     }
   }
 
   // ----- IMPORT JSON ----------------------------------------------------------
 
-  /** Lit + valide le fichier JSON de sauvegarde choisi. */
-  const onJsonFile = async (e) => {
-    const file = e.target.files && e.target.files[0]
-    e.target.value = ''
+  const onJsonFilePicked = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // permet de re-sélectionner le même fichier
     if (!file) return
-    setImportMsg(null)
+    setError('')
+    setResult(null)
     try {
-      const parsed = JSON.parse(await file.text())
-      const vinyls = Array.isArray(parsed.vinyls) ? parsed.vinyls : []
-      const comics = Array.isArray(parsed.comics) ? parsed.comics : []
-      if (!vinyls.length && !comics.length) {
-        setJsonData(null)
-        setJsonFileName('')
-        setImportMsg({ type: 'err', text: t('exportImport.jsonEmpty') })
-        return
-      }
-      setJsonData(parsed)
+      const doc = JSON.parse(await file.text())
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error()
+      setJsonDoc(doc)
       setJsonFileName(file.name)
     } catch {
-      setJsonData(null)
+      setJsonDoc(null)
       setJsonFileName('')
-      setImportMsg({ type: 'err', text: t('exportImport.jsonInvalid') })
+      setError(t('exportModal.errorInvalidJson'))
     }
   }
 
-  /** Lance l'import JSON (mode merge | replace). */
   const doImportJson = async () => {
-    if (!jsonData) return
-    setImportBusy(true)
-    setImportMsg(null)
+    if (importingJson) return
+    if (!jsonDoc) {
+      setError(t('exportModal.errorNoFile'))
+      return
+    }
+    setError('')
+    setResult(null)
+    setImportingJson(true)
     try {
-      const result = await api.exportImport.importJson({
-        mode,
-        vinyls: Array.isArray(jsonData.vinyls) ? jsonData.vinyls : [],
-        comics: Array.isArray(jsonData.comics) ? jsonData.comics : [],
-      })
-      const v = (result.imported && result.imported.vinyls) || 0
-      const c = (result.imported && result.imported.comics) || 0
-      const sv = (result.skipped && result.skipped.vinyls) || 0
-      const sc = (result.skipped && result.skipped.comics) || 0
-      setImportMsg({ type: 'ok', text: t('exportImport.jsonImported', { vinyls: v, comics: c, skipped: sv + sc }) })
-      setJsonData(null)
-      setJsonFileName('')
+      const res = await api.exportImport.importJson(jsonDoc)
+      setResult(res)
     } catch (err) {
-      setImportMsg({ type: 'err', text: err.message })
+      setError(err.message)
     } finally {
-      setImportBusy(false)
+      setImportingJson(false)
     }
   }
 
-  // ----- IMPORT CSV -------------------------------------------------------------
+  // ----- IMPORT CSV -----------------------------------------------------------
 
-  /** Change de bibliothèque cible : ré-assoie le mapping sur les nouveaux champs. */
-  const switchCsvCollection = (next) => {
-    if (next === csvCollection) return
-    setCsvCollection(next)
-    if (csvData) setMapping(autoMap(csvData.headers, next === 'vinyls' ? VINYL_FIELDS : COMIC_FIELDS))
-  }
-
-  /** Lit + parse le fichier CSV choisi, puis auto-associe les colonnes. */
-  const onCsvFile = async (e) => {
-    const file = e.target.files && e.target.files[0]
+  // Lecture + parsing du fichier CSV choisi, puis PRÉ-REMPLISSAGE du mapping :
+  // chaque cible dont le nom d'en-tête existe (insensible à la casse) est
+  // associée automatiquement — un fichier exporté non modifié est donc prêt à
+  // importer sans aucune manipulation.
+  const onCsvFilePicked = async (e) => {
+    const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    setImportMsg(null)
+    setError('')
+    setResult(null)
     try {
-      const rows = parseCsv(await file.text())
-      if (rows.length < 2) {
-        setCsvData(null)
-        setCsvFileName('')
-        setMapping({})
-        setImportMsg({ type: 'err', text: t('exportImport.csvEmpty') })
-        return
-      }
-      const [headers, ...dataRows] = rows
-      const fields = csvCollection === 'vinyls' ? VINYL_FIELDS : COMIC_FIELDS
-      setCsvData({ headers, rows: dataRows })
+      const parsed = parseCsv(await file.text())
+      setCsvData(parsed)
       setCsvFileName(file.name)
-      setMapping(autoMap(headers, fields))
+      const lower = new Map(parsed.headers.map((h, i) => [h.toLowerCase(), i]))
+      const auto = {}
+      for (const f of TARGET_FIELDS[entityType]) {
+        const idx = lower.get(f.key.toLowerCase())
+        if (idx != null) auto[f.key] = parsed.headers[idx]
+      }
+      setMapping(auto)
     } catch {
       setCsvData(null)
       setCsvFileName('')
-      setMapping({})
-      setImportMsg({ type: 'err', text: t('exportImport.csvInvalid') })
+      setError(t('exportModal.errorEmptyCsv'))
     }
   }
 
-  /** Les champs obligatoires sont-ils tous associés à une colonne ? */
-  const requiredMapped = REQUIRED_FIELDS[csvCollection].every((f) => mapping[f] !== '')
+  // Changement du type de données : on re-parsé le fichier déjà chargé (le cas
+  // échéant) avec les cibles du nouveau type — le mapping est reconstruit.
+  const changeEntityType = (next) => {
+    setEntityType(next)
+    setError('')
+    setResult(null)
+    if (!csvData) return
+    const lower = new Map(csvData.headers.map((h, i) => [h.toLowerCase(), i]))
+    const auto = {}
+    for (const f of TARGET_FIELDS[next]) {
+      const idx = lower.get(f.key.toLowerCase())
+      if (idx != null) auto[f.key] = csvData.headers[idx]
+    }
+    setMapping(auto)
+  }
 
-  /** Construit les lignes mappées (objets à clés canoniques) pour le backend. */
-  const buildMappedRows = () => {
-    if (!csvData) return []
-    const out = []
-    for (const row of csvData.rows) {
+  const setMapped = (targetKey, headerName) => {
+    setMapping((m) => ({ ...m, [targetKey]: headerName }))
+    setError('')
+  }
+
+  // Lignes prêtes à envoyer : chaque ligne CSV devient un objet dont les clés
+  // sont les CIBLES du mapping (les valeurs viennent des colonnes associées).
+  const buildCsvPayload = () => {
+    const fields = TARGET_FIELDS[entityType]
+    const rows = csvData.rows.map((r) => {
       const obj = {}
-      let any = false
-      for (const [field, idx] of Object.entries(mapping)) {
-        if (idx === '' || idx == null) continue
-        const value = row[Number(idx)]
-        if (value !== undefined && String(value).trim() !== '') {
-          obj[field] = value
-          any = true
-        }
+      for (const f of fields) {
+        const src = mapping[f.key]
+        if (!src) continue
+        const idx = csvData.headers.indexOf(src)
+        if (idx >= 0) obj[f.key] = r[idx]
       }
-      if (any) out.push(obj)
-    }
-    return out
+      return obj
+    })
+    return { [entityType]: rows }
   }
 
-  /** Lance l'import CSV (lignes mappées -> backend, transactionnel). */
   const doImportCsv = async () => {
-    if (!csvData || !requiredMapped) return
-    setImportBusy(true)
-    setImportMsg(null)
+    if (importingCsv) return
+    if (!csvData || csvData.rows.length === 0) {
+      setError(t('exportModal.errorEmptyCsv'))
+      return
+    }
+    for (const f of TARGET_FIELDS[entityType]) {
+      if (f.required && !mapping[f.key]) {
+        setError(t('exportModal.errorMissingRequired'))
+        return
+      }
+    }
+    setError('')
+    setResult(null)
+    setImportingCsv(true)
     try {
-      const result = await api.exportImport.importCsv({
-        collection: csvCollection,
-        mode,
-        rows: buildMappedRows(),
-      })
-      setImportMsg({
-        type: 'ok',
-        text: t('exportImport.csvImported', {
-          imported: result.imported || 0,
-          skipped: result.skipped || 0,
-        }),
-      })
-      setCsvData(null)
-      setCsvFileName('')
-      setMapping({})
+      const res = await api.exportImport.importCsv(buildCsvPayload())
+      setResult(res)
     } catch (err) {
-      setImportMsg({ type: 'err', text: err.message })
+      setError(err.message)
     } finally {
-      setImportBusy(false)
+      setImportingCsv(false)
     }
   }
 
-  // ----- sous-composants locaux ---------------------------------------------------
+  // Aperçu : colonnes MAPPÉES (dans l'ordre des cibles) + 5 premières lignes.
+  const mappedFields = csvData
+    ? TARGET_FIELDS[entityType].filter((f) => mapping[f.key])
+    : []
+  const anyBusy = exporting || importingJson || importingCsv
 
-  /** Bouton d'onglet principal (Exporter / Importer). */
-  const tabButton = (id, label, Icon) => (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={tab === id}
-      className={`flex items-center gap-2 px-3.5 py-2 text-sm font-bold rounded-t-lg transition-colors ${
-        tab === id
-          ? 'bg-night-800/70 text-gold-300 border border-b-0 border-night-600/60'
-          : 'text-slate-400 hover:text-white border border-transparent border-b-0'
-      }`}
-      onClick={() => { setTab(id); setExportMsg(null); setImportMsg(null) }}
-    >
-      <Icon size={15} aria-hidden="true" />
-      {label}
-    </button>
-  )
-
-  /** Bandeau de résultat (succès / erreur) — export ou import. */
-  const messageBanner = (msg) => {
-    if (!msg) return null
-    const ok = msg.type === 'ok'
-    const Icon = ok ? CircleCheck : CircleX
-    return (
-      <div
-        className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
-          ok
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-            : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-        }`}
-      >
-        <Icon size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-        <span>{msg.text}</span>
-      </div>
-    )
-  }
-
-  /** Rangée de mode d'import (Ajouter / Remplacer) — commune JSON + CSV. */
-  const modeRow = (
-    <div className="flex flex-wrap items-center gap-4">
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
-        <input type="radio" name={`import-mode-${tab}`} checked={mode === 'merge'} onChange={() => setMode('merge')} />
-        {t('exportImport.modeMerge')}
-      </label>
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-300">
-        <input type="radio" name={`import-mode-${tab}`} checked={mode === 'replace'} onChange={() => setMode('replace')} />
-        {t('exportImport.modeReplace')}
-      </label>
-    </div>
-  )
-
-  const replaceWarning = mode === 'replace' && (
-    <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-      <TriangleAlert size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-      <span>{t('exportImport.replaceWarning')}</span>
-    </div>
-  )
-
-  const fields = csvCollection === 'vinyls' ? VINYL_FIELDS : COMIC_FIELDS
+  // Onglets : l'onglet ACTIF porte un fond CLAIR / ACCENTUÉ vif + texte ENCRE
+  // foncé (contraste élevé) — jamais de fond sombre sur texte clair, quel que
+  // soit le thème actif. Les couleurs sont des hex OPAQUES en !important :
+  // elles écrasent à la fois les utilitaires Tailwind du JSX et les règles
+  // non-couchées des thèmes (src/themes/*.css, importés après index.css).
+  const tabBtnCls = (active) =>
+    `px-3 py-2 text-xs sm:text-sm font-bold rounded-t-lg transition-colors ${
+      active
+        ? '!bg-[#f8fafc] !text-[#0f172a] border border-b-0 !border-[#0f172a]/40'
+        : 'text-slate-400 hover:text-white border border-transparent border-b-0'
+    }`
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center p-4 bg-night-950/80 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] grid place-items-center p-4 bg-black/80"
       onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}
     >
-      <div className="card w-full max-w-xl p-6 shadow-2xl shadow-black/50 flex flex-col max-h-[90vh]">
-        {/* En-tête */}
+      {/* Carte OPAQUE : fond opaque dédié à la modale (variable --export-modal-bg,
+          100 % opaque dans les 6 thèmes — cf. src/themes/*.css) + suppression du
+          backdrop-blur de la classe .card — AUCUN contenu d'arrière-plan ne
+          filtre à travers la modale, sur les 4 thèmes (Geek0thek, Bandes
+          dessinées, Disquaires, Néon). Le voile bg-black/80 (z-[60], au-dessus
+          du header sticky z-40) assombrit proprement la page derrière sans flou. */}
+      <div role="dialog" aria-modal="true" className="card export-import-modal !bg-[var(--export-modal-bg)] !backdrop-blur-none w-full max-w-2xl p-6 shadow-2xl shadow-black/50 flex flex-col max-h-[90vh]">
         <div className="flex items-start justify-between gap-4 mb-4">
           <div>
-            <h2 className="flex items-center gap-2 text-lg font-extrabold text-white">
-              <ArrowLeftRight size={18} aria-hidden="true" />
-              {t('exportImport.title')}
-            </h2>
-            <p className="text-sm text-slate-400 mt-0.5">{t('exportImport.subtitle')}</p>
+            <h2 className="text-lg font-extrabold text-white">{t('exportModal.title')}</h2>
           </div>
           <button onClick={close} className="btn-ghost !p-1.5" aria-label={t('common.close')}>✕</button>
         </div>
 
-        {/* Onglets : Exporter | Importer */}
-        <div className="flex gap-1 border-b border-night-600/60 mb-4" role="tablist" aria-label={t('exportImport.title')}>
-          {tabButton('export', t('exportImport.tabExport'), Download)}
-          {tabButton('import', t('exportImport.tabImport'), Upload)}
+        {/* Onglets : Export JSON | Export CSV | Import JSON | Import CSV */}
+        <div className="flex flex-wrap gap-1 border-b border-night-600/60 mb-4" role="tablist" aria-label={t('exportModal.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'export-json'} className={tabBtnCls(tab === 'export-json')} onClick={() => switchTab('export-json')}>
+            {t('exportModal.tabExportJson')}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'export-csv'} className={tabBtnCls(tab === 'export-csv')} onClick={() => switchTab('export-csv')}>
+            {t('exportModal.tabExportCsv')}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'import-json'} className={tabBtnCls(tab === 'import-json')} onClick={() => switchTab('import-json')}>
+            {t('exportModal.tabImportJson')}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'import-csv'} className={tabBtnCls(tab === 'import-csv')} onClick={() => switchTab('import-csv')}>
+            {t('exportModal.tabImportCsv')}
+          </button>
         </div>
 
-        <div className="overflow-y-auto pr-1 -mr-1 flex flex-col gap-4">
-          {/* ============================ ONGLET EXPORTER ===================== */}
-          {tab === 'export' && (
-            <>
-              {/* JSON — sauvegarde complète relationnelle */}
-              <section className="rounded-lg border border-night-600/60 p-4 flex flex-col gap-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <Database size={16} className="text-gold-300" aria-hidden="true" />
-                  JSON — {t('exportImport.jsonTitle')}
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">{t('exportImport.jsonDesc')}</p>
-                <button className="btn-primary self-start" disabled={exportBusy} onClick={doExportJson}>
-                  <Download size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                  {exportBusy ? t('common.loading') : t('exportImport.exportBtn')}
-                </button>
-              </section>
-
-              {/* CSV — un fichier par bibliothèque */}
-              <section className="rounded-lg border border-night-600/60 p-4 flex flex-col gap-3">
-                <div className="flex items-center gap-2 text-sm font-bold text-white">
-                  <FileSpreadsheet size={16} className="text-gold-300" aria-hidden="true" />
-                  CSV — {t('exportImport.csvTitle')}
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">{t('exportImport.csvDesc')}</p>
-                <div className="flex flex-wrap gap-2">
-                  <button className="btn-primary" disabled={exportBusy} onClick={() => doExportCsv('vinyls')}>
-                    <Table2 size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                    {t('exportImport.vinylsLabel')} (.csv)
-                  </button>
-                  <button className="btn-primary" disabled={exportBusy} onClick={() => doExportCsv('comics')}>
-                    <Table2 size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                    {t('exportImport.comicsLabel')} (.csv)
-                  </button>
-                </div>
-              </section>
-
-              {messageBanner(exportMsg)}
-            </>
+        <div className="overflow-y-auto min-h-0">
+          {/* ------------------------------ EXPORT JSON ----------------------- */}
+          {tab === 'export-json' && (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-300">{t('exportModal.exportJsonDesc')}</p>
+              <button className="btn-primary" onClick={doExportJson} disabled={anyBusy}>
+                {exporting ? t('exportModal.exporting') : t('exportModal.downloadJsonBtn')}
+              </button>
+            </div>
           )}
 
-          {/* ============================ ONGLET IMPORTER ===================== */}
-          {tab === 'import' && (
-            <>
-              {/* Choix du format : JSON | CSV */}
-              <div className="flex gap-1 border-b border-night-600/40" role="tablist" aria-label={t('exportImport.formatLabel')}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={importFormat === 'json'}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-t-lg transition-colors ${
-                    importFormat === 'json'
-                      ? 'bg-night-800/70 text-gold-300 border border-b-0 border-night-600/40'
-                      : 'text-slate-400 hover:text-white border border-transparent border-b-0'
-                  }`}
-                  onClick={() => { setImportFormat('json'); setImportMsg(null) }}
-                >
-                  <Database size={13} aria-hidden="true" />
-                  JSON
+          {/* ------------------------------ EXPORT CSV ------------------------ */}
+          {tab === 'export-csv' && (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-300">{t('exportModal.exportCsvDesc')}</p>
+              <button className="btn-primary" onClick={doExportCsv} disabled={anyBusy}>
+                {exporting ? t('exportModal.exporting') : t('exportModal.downloadCsvBtn')}
+              </button>
+            </div>
+          )}
+
+          {/* ------------------------------ IMPORT JSON ----------------------- */}
+          {tab === 'import-json' && (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-300">{t('exportModal.importJsonDesc')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm text-slate-400">{t('exportModal.jsonFileLabel')}</span>
+                <input ref={jsonInputRef} type="file" accept=".json,application/json" className="hidden" onChange={onJsonFilePicked} />
+                <button type="button" className="btn-ghost" onClick={() => jsonInputRef.current?.click()} disabled={anyBusy}>
+                  {t('exportModal.chooseFileBtn')}
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={importFormat === 'csv'}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-t-lg transition-colors ${
-                    importFormat === 'csv'
-                      ? 'bg-night-800/70 text-gold-300 border border-b-0 border-night-600/40'
-                      : 'text-slate-400 hover:text-white border border-transparent border-b-0'
-                  }`}
-                  onClick={() => { setImportFormat('csv'); setImportMsg(null) }}
-                >
-                  <FileSpreadsheet size={13} aria-hidden="true" />
-                  CSV
+                {jsonFileName && (
+                  <span className="text-xs font-mono text-gold-300 truncate max-w-52">{jsonFileName}</span>
+                )}
+              </div>
+              <button className="btn-primary" onClick={doImportJson} disabled={anyBusy || !jsonDoc}>
+                {importingJson ? t('exportModal.importing') : t('exportModal.importBtn')}
+              </button>
+            </div>
+          )}
+
+          {/* ------------------------------ IMPORT CSV ------------------------ */}
+          {tab === 'import-csv' && (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-300">{t('exportModal.importCsvDesc')}</p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm text-slate-400">{t('exportModal.csvFileLabel')}</span>
+                <input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onCsvFilePicked} />
+                <button type="button" className="btn-ghost" onClick={() => csvInputRef.current?.click()} disabled={anyBusy}>
+                  {t('exportModal.chooseFileBtn')}
                 </button>
+                {csvFileName && (
+                  <span className="text-xs font-mono text-gold-300 truncate max-w-52">{csvFileName}</span>
+                )}
               </div>
 
-              {/* ------------------------- IMPORT JSON ------------------------ */}
-              {importFormat === 'json' && (
-                <section className="flex flex-col gap-3">
-                  <p className="text-xs text-slate-400 leading-relaxed">{t('exportImport.jsonImportDesc')}</p>
+              {/* Type de données du fichier choisi (un des 4 fichiers de l'archive ZIP) */}
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="export-csv-entity" className="text-sm text-slate-400">
+                  {t('exportModal.fileTypeLabel')}
+                </label>
+                <select
+                  id="export-csv-entity"
+                  className="input !w-auto"
+                  value={entityType}
+                  onChange={(e) => changeEntityType(e.target.value)}
+                  disabled={anyBusy}
+                >
+                  {ENTITY_KEYS.map((k) => (
+                    <option key={k} value={k}>{t(`exportModal.type${k[0].toUpperCase()}${k.slice(1)}`)}</option>
+                  ))}
+                </select>
+              </div>
 
-                  {!jsonData ? (
-                    <button className="btn-primary self-start" onClick={() => jsonInputRef.current?.click()}>
-                      <Upload size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                      {t('exportImport.chooseFile')}
-                    </button>
-                  ) : (
-                    <div className="rounded-lg border border-night-600/60 p-3 flex flex-col gap-2">
-                      <p className="flex items-center gap-2 text-sm text-slate-200">
-                        <CircleCheck size={15} className="text-emerald-300 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{jsonFileName}</span>
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        {t('exportImport.jsonSummary', {
-                          vinyls: Array.isArray(jsonData.vinyls) ? jsonData.vinyls.length : 0,
-                          comics: Array.isArray(jsonData.comics) ? jsonData.comics.length : 0,
-                        })}
-                      </p>
+              {/* Mapping des colonnes : une ligne par CIBLE, select = colonne du fichier */}
+              {csvData && csvData.headers.length > 0 && (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500">{t('exportModal.rowsDetected', { count: csvData.rows.length })}</p>
+                  <div>
+                    <p className="text-sm font-bold text-white mb-2">{t('exportModal.mappingTitle')}</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+                      {TARGET_FIELDS[entityType].map((f) => (
+                        <label key={f.key} className="flex items-center justify-between gap-2 text-xs">
+                          <span className={`truncate ${f.required ? 'text-white font-semibold' : 'text-slate-400'}`}>
+                            {f.key}
+                            {f.required && <span className="text-gold-400"> {t('exportModal.requiredMark')}</span>}
+                          </span>
+                          <select
+                            className="input !w-auto !py-1 !text-xs max-w-36"
+                            value={mapping[f.key] || ''}
+                            onChange={(e) => setMapped(f.key, e.target.value)}
+                            disabled={anyBusy}
+                          >
+                            <option value="">{t('exportModal.ignoreOption')}</option>
+                            {csvData.headers.map((h) => (
+                              <option key={h} value={h}>{h}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
                     </div>
-                  )}
-                  <input ref={jsonInputRef} type="file" accept=".json,application/json" className="hidden" onChange={onJsonFile} />
-
-                  {modeRow}
-                  {replaceWarning}
-
-                  <button className="btn-primary self-start" disabled={!jsonData || importBusy} onClick={doImportJson}>
-                    <Save size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                    {importBusy ? t('common.loading') : t('exportImport.importBtn')}
-                  </button>
-                </section>
-              )}
-
-              {/* ------------------------- IMPORT CSV ------------------------- */}
-              {importFormat === 'csv' && (
-                <section className="flex flex-col gap-3">
-                  <p className="text-xs text-slate-400 leading-relaxed">{t('exportImport.csvImportDesc')}</p>
-
-                  {/* Bibliothèque cible : Disques | BD */}
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={Boolean(csvData)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
-                        csvCollection === 'vinyls'
-                          ? 'border-gold-400/60 bg-gold-400/10 text-gold-300'
-                          : 'border-night-600/60 text-slate-400 hover:text-white'
-                      }`}
-                      onClick={() => switchCsvCollection('vinyls')}
-                    >
-                      {t('exportImport.vinylsLabel')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={Boolean(csvData)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition disabled:opacity-50 ${
-                        csvCollection === 'comics'
-                          ? 'border-gold-400/60 bg-gold-400/10 text-gold-300'
-                          : 'border-night-600/60 text-slate-400 hover:text-white'
-                      }`}
-                      onClick={() => switchCsvCollection('comics')}
-                    >
-                      {t('exportImport.comicsLabel')}
-                    </button>
                   </div>
 
-                  {!csvData ? (
-                    <button className="btn-primary self-start" onClick={() => csvInputRef.current?.click()}>
-                      <Upload size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                      {t('exportImport.chooseFile')}
-                    </button>
-                  ) : (
-                    <>
-                      <div className="rounded-lg border border-night-600/60 p-3 flex flex-col gap-2">
-                        <p className="flex items-center gap-2 text-sm text-slate-200">
-                          <CircleCheck size={15} className="text-emerald-300 shrink-0" aria-hidden="true" />
-                          <span className="truncate">{csvFileName}</span>
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          {t('exportImport.csvSummary', { rows: csvData.rows.length })}
-                        </p>
-
-                        {/* CORRESPONDANCE DES COLONNES : chaque champ cible est
-                            associé à une colonne source (select) — auto-associé
-                            au chargement, ajustable manuellement. */}
-                        <div className="mt-1 flex flex-col gap-1.5">
-                          <p className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
-                            <Info size={13} aria-hidden="true" />
-                            {t('exportImport.mappingTitle')}
-                          </p>
-                          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 max-h-56 overflow-y-auto pr-1">
-                            {fields.map((field) => (
-                              <label key={field} className="flex flex-col gap-0.5 text-[11px] text-slate-400">
-                                <span className="truncate">
-                                  {t(`exportImport.field.${field}`)}
-                                  {REQUIRED_FIELDS[csvCollection].includes(field) && (
-                                    <span className="text-gold-300"> *</span>
-                                  )}
-                                </span>
-                                <select
-                                  className="input !py-1 !text-xs"
-                                  value={mapping[field] ?? ''}
-                                  onChange={(e) => setMapping((m) => ({ ...m, [field]: e.target.value }))}
-                                >
-                                  <option value="">{t('exportImport.mappingIgnore')}</option>
-                                  {csvData.headers.map((h, i) => (
-                                    <option key={i} value={String(i)}>{h || `#${i + 1}`}</option>
-                                  ))}
-                                </select>
-                              </label>
+                  {/* Aperçu : colonnes mappées + 5 premières lignes */}
+                  {mappedFields.length > 0 && csvData.rows.length > 0 && (
+                    <div>
+                      <p className="text-sm font-bold text-white mb-2">{t('exportModal.previewTitle')}</p>
+                      <div className="overflow-x-auto border border-night-600/60 rounded-lg">
+                        <table className="w-full text-[11px]">
+                          <thead>
+                            <tr className="bg-night-800/70 text-left">
+                              {mappedFields.map((f) => (
+                                <th key={f.key} className="px-2 py-1.5 font-semibold text-slate-300 whitespace-nowrap">{f.key}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {csvData.rows.slice(0, 5).map((r, i) => (
+                              <tr key={i} className="border-t border-night-700/40">
+                                {mappedFields.map((f) => {
+                                  const idx = csvData.headers.indexOf(mapping[f.key])
+                                  return (
+                                    <td key={f.key} className="px-2 py-1 text-slate-400 max-w-40 truncate" title={idx >= 0 ? r[idx] : ''}>
+                                      {idx >= 0 ? r[idx] : ''}
+                                    </td>
+                                  )
+                                })}
+                              </tr>
                             ))}
-                          </div>
-                        </div>
+                          </tbody>
+                        </table>
                       </div>
-
-                      {modeRow}
-                      {replaceWarning}
-
-                      <button
-                        className="btn-primary self-start"
-                        disabled={importBusy || !requiredMapped}
-                        onClick={doImportCsv}
-                        title={!requiredMapped ? t('exportImport.requiredFields') : ''}
-                      >
-                        <Save size={15} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                        {importBusy ? t('common.loading') : t('exportImport.importBtn')}
-                      </button>
-                      {!requiredMapped && (
-                        <p className="flex items-center gap-1.5 text-xs text-amber-300">
-                          <TriangleAlert size={13} aria-hidden="true" />
-                          {t('exportImport.requiredFields')}
-                        </p>
-                      )}
-                    </>
+                    </div>
                   )}
-                  <input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onCsvFile} />
-
-                  {/* Bouton « Recharger » : repart sur un autre fichier. */}
-                  {csvData && (
-                    <button
-                      className="btn-ghost self-start !text-xs"
-                      onClick={() => { setCsvData(null); setCsvFileName(''); setMapping({}); setImportMsg(null) }}
-                    >
-                      <RefreshCw size={13} aria-hidden="true" className="mr-1.5 inline-block align-[-2px]" />
-                      {t('exportImport.chooseFile')}
-                    </button>
-                  )}
-                </section>
+                </div>
               )}
 
-              {messageBanner(importMsg)}
-            </>
+              <button className="btn-primary" onClick={doImportCsv} disabled={anyBusy || !csvData || csvData.rows.length === 0}>
+                {importingCsv ? t('exportModal.importing') : t('exportModal.importBtn')}
+              </button>
+            </div>
           )}
+
+          {/* Erreur (tous onglets) */}
+          {error && (
+            <p className="mt-4 text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+              {error}
+            </p>
+          )}
+
+          {/* Résultat d'import : compteurs (tous onglets) */}
+          {result && !error && (
+            <div className="mt-4 text-sm bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2 space-y-0.5">
+              <p className="font-bold text-emerald-300">{t('exportModal.resultTitle')}</p>
+              {result.vinyls > 0 && <p className="text-slate-300">{t('exportModal.resultVinyls', { count: result.vinyls })}</p>}
+              {result.comics > 0 && <p className="text-slate-300">{t('exportModal.resultComics', { count: result.comics })}</p>}
+              {result.games > 0 && <p className="text-slate-300">{t('exportModal.resultGames', { count: result.games })}</p>}
+              {result.books > 0 && <p className="text-slate-300">{t('exportModal.resultBooks', { count: result.books })}</p>}
+              {result.tabletop > 0 && <p className="text-slate-300">{t('exportModal.resultTabletop', { count: result.tabletop })}</p>}
+              {result.movies > 0 && <p className="text-slate-300">{t('exportModal.resultMovies', { count: result.movies })}</p>}
+              {result.artists > 0 && <p className="text-slate-300">{t('exportModal.resultArtists', { count: result.artists })}</p>}
+              {result.series > 0 && <p className="text-slate-300">{t('exportModal.resultSeries', { count: result.series })}</p>}
+              {result.skipped > 0 && <p className="text-amber-300">{t('exportModal.resultSkipped', { count: result.skipped })}</p>}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-6 flex justify-end">
+          <button className="btn-ghost" onClick={close}>{t('common.cancel')}</button>
         </div>
       </div>
     </div>
