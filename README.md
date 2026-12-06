@@ -4,7 +4,7 @@
 
 ## Project description
 
-A containerized full-stack web application for managing collections of **Records (vinyl / CD)** and **Comics (BD / Manga / Comics)** — both fully supported today. **Video games, role-playing games, books/magazines** and other collections are on the roadmap (*coming soon*) and are not yet active.
+A containerized full-stack web application for managing and showcasing collections of **Records (vinyl / CD)**, **Comics (BD / Manga / Comics)**, **Movies & TV Series**, **Video Games**, **Tabletop Role-Playing Games (RPGs)**, and **Books / Magazines** — all fully supported in **v2.0.0**.
 
 ---
 
@@ -36,29 +36,31 @@ Thank you for your support! 🙏
 
 ## Key features
 
-**Geek0thek** is a modern full-stack web application built from scratch to centralize, organize and showcase your collection of physical media: **vinyl records / CDs** and **comics (BD / manga)** are fully supported today, while **video games, role-playing games, books and magazines** are on the roadmap (*coming soon*). Designed for a smooth, immersive and highly customizable experience, the platform combines rigorous data management with a polished visual aesthetic.
+**Geek0thek** is a modern full-stack web application built from scratch to centralize, organize and showcase your personal media library: **vinyl records / CDs**, **comics (BD / manga)**, **movies & TV series**, **video games**, **tabletop RPGs**, and **books / magazines**. Designed for a smooth, immersive and highly customizable experience, the platform combines rigorous data management with a polished visual aesthetic.
 
 ### 1. Multi-library & collection management
 
-- **Media diversity:** Native support for the active collections — **Records (vinyl / CD)** and **Comics** — with descriptive record sheets tailored to each cultural domain. Video games, RPGs, books and other collections are on the roadmap (*coming soon*).
-- **Imports & metadata:** Integration of external APIs (such as Discogs and Google Books) plus barcode scanning (via smartphone) to simplify adding items.
-- **Data consistency:** Smart normalization mechanisms — for example, the musical genre of the first record added for an artist is automatically replicated for subsequent additions by the same group.
+- **Multi-media support:** Native support for **Records (vinyl / CD)**, **Comics**, **Movies & TV Series**, **Video Games**, **Tabletop RPGs**, and **Books / Magazines** — each with descriptive sheets, cover galleries, and folder views tailored to its cultural domain.
+- **Imports & metadata:** Integration of external APIs (**Discogs**, **MusicBrainz / Cover Art Archive**, **Google Books / Open Library**, **TMDB**, **OMDb**, and **TVmaze**) plus barcode/ISBN scanning (via smartphone) to simplify adding items and auto-fill synopses and artwork.
+- **Smart data consistency:** Auto-completion dropdowns for existing artists, genres, formats, and collections alongside free-text entry, plus automatic genre normalization across additions.
+- **Per-library display options:** Choose between *Main* and smart *Thumbnails (Vignettes)* folder views — preferences are saved individually per library across sessions.
 
 ### 2. Visual identity & custom themes
 
-- **Thematic immersion:** The application offers several distinct, memorable visual universes (such as the *Library* theme with its warm tones, the *Neon* theme using specific typographic fonts like Neuropol, or the *Record Shop* theme with retro 80s-inspired accents).
-- **User preference management:** Each user's favorite theme is stored in the database, ensuring their choice persists across reconnections.
-- **Responsive interface:** Ergonomic interaction buttons (quick navigation, back-to-top button positioned above the footer) and full multilingual support (French, English, Dutch) with automatic browser language detection.
+- **Thematic immersion:** The application offers distinct, carefully crafted visual universes (such as the *Geek0thek* theme, the *Médiathèque* theme with *Axera Round* and *Arcane Nine* typography, the *Comics (BD)* theme with *MatchaStyle*, *Library*, *Neon*, and *Record Shop*).
+- **User preference management:** Each user's favorite theme and per-library display settings are stored in the database, ensuring their choices persist across reconnections.
+- **Responsive interface:** Ergonomic interaction controls (single-line action bars, opaque display menus, back-to-top button positioned above the footer) and full multilingual support (French, English, Dutch) with automatic browser language detection.
 
-### 3. Security & roles
+### 3. Security, administration & roles
 
-- **Secure authentication:** User profile management and integration of advanced security options (Two-Factor Authentication / 2FA).
-- **Version traceability:** Dynamic display of the official GitHub Release number in the footer, ensuring clear tracking of deployed versions.
+- **Secure authentication:** User profile management, forced first-login password onboarding, semi-annual 2FA reminder e-mails, and Two-Factor Authentication (2FA).
+- **Admin dashboard:** User management with status rules, database storage usage monitoring, and library sharing permissions.
+- **Version traceability:** Dynamic display of the official GitHub Release number in the footer and automatic update detection.
 
 ### 4. Architecture & tech stack
 
 - **Modern stack:** Built around a Node.js / Express backend and a React / Tailwind CSS frontend, backed by a robust PostgreSQL database optimized for large data volumes and extended labels.
-- **Native, self-hosted approach:** Designed to run natively on Linux, reflecting a commitment to independence from proprietary cloud solutions in favor of local, high-performance and sovereign infrastructure. A native Windows installation is also possible.
+- **Native, self-hosted approach:** Designed to run natively on Linux via Docker Compose (or standalone), reflecting a commitment to independence from proprietary cloud solutions in favor of local, high-performance and sovereign infrastructure. A native Windows installation is also possible.
 
 ---
 
@@ -68,84 +70,55 @@ Thank you for your support! 🙏
 geek0thek/
 ├── .env                        # Production environment variables
 ├── .gitignore
+├── docker-compose.yml          # Multi-container orchestration (db, backend, frontend)
 ├── package.json                # Global configuration / scripts
 ├── README.md
 ├── database/
-│   └── init.sql                # Database schema (tables, widened TEXT/VARCHAR types)
-├── uploads/                    # Local volume for covers and images
+│   └── init.sql                # Database schema & migrations (multi-collection tables)
+├── uploads/                    # Local volume for covers, images and custom fonts
 │   ├── vinyls/                 # Record sleeves
-│   └── comics/                 # Comic covers
+│   ├── comics/                 # Comic covers
+│   ├── movies/                 # Movie & TV series posters
+│   ├── games/                  # Video game covers
+│   ├── rpgs/                   # Tabletop RPG covers
+│   ├── books/                  # Book & magazine covers
+│   └── fonts/                  # Theme-specific local fonts
 ├── backend/
 │   ├── package.json            # Backend dependencies (express, pg, multer, etc.)
 │   └── src/
 │       ├── server.js           # Express app, static /uploads, proxy trust, routes
 │       ├── config/
-│       │   ├── db.js           # PostgreSQL pool (pg)
+│       │   ├── db.js           # PostgreSQL pool & automatic schema migrations
 │       │   └── env.js          # Centralized configuration (env)
 │       ├── middlewares/
 │       │   ├── auth.js         # JWT (authenticate) + requireAdmin
-│       │   └── upload.js       # Multer (independent sleeve/series upload handling)
-│       ├── controllers/
-│       │   ├── authController.js
-│       │   ├── userController.js    # Profile, preference and theme management
-│       │   ├── vinylController.js
-│       │   ├── musicBrainzController.js
-│       │   ├── discogsController.js
-│       │   ├── comicController.js
-│       │   └── isbnController.js
-│       ├── routes/
-│       │   ├── authRoutes.js
-│       │   ├── userRoutes.js
-│       │   ├── vinylRoutes.js
-│       │   ├── musicBrainzRoutes.js
-│       │   ├── discogsRoutes.js
-│       │   ├── comicRoutes.js
-│       │   └── isbnRoutes.js
-│       └── utils/
-│           ├── musicBrainzClient.js # MusicBrainz + Cover Art Archive
-│           ├── discogsClient.js     # Discogs (barcode / release lookup)
-│           └── isbnClient.js        # Google Books / Open Library by ISBN
+│       │   └── upload.js       # Multer (independent media cover upload handling)
+│       ├── controllers/        # Auth, users, collections (vinyls, comics, movies, games, rpgs, books) & metadata APIs
+│       ├── routes/             # REST API route definitions
+│       └── utils/              # External API clients (MusicBrainz, Discogs, Google Books/Open Library, TMDB, OMDb, TVmaze)
 └── frontend/
     ├── package.json            # Frontend dependencies (React, Vite, Tailwind, i18next)
     ├── tailwind.config.js
     └── src/
         ├── App.jsx             # Routing + contexts (auth, themes, i18n)
-        ├── index.css           # Visual themes and Tailwind styles
+        ├── index.css           # Visual themes, scoped typography and Tailwind styles
         ├── main.jsx
-        ├── components/
-        │   ├── Navbar.jsx
-        │   ├── Footer.jsx      # Footer including dynamic GitHub release display
-        │   ├── TopButton.jsx   # Back-to-top button positioned above the footer
-        │   ├── ProtectedRoute.jsx
-        │   ├── VinylCard.jsx
-        │   ├── BarcodeModal.jsx
-        │   ├── ComicCard.jsx
-        │   └── IsbnModal.jsx
+        ├── components/         # Navbar, Footer, TopButton, ProtectedRoute, Media cards, Barcode/ISBN & metadata modals
         ├── locales/            # i18n translation dictionaries (fr, en, nl) for all sections
-        ├── pages/
-        │   ├── Login.jsx
-        │   ├── Onboarding.jsx      # First-login security
-        │   ├── Dashboard.jsx
-        │   ├── Collection.jsx      # User's vinyl records
-        │   ├── ComicCollection.jsx # User's comics
-        │   ├── PublicCollection.jsx# Public collections
-        │   ├── AddVinyl.jsx
-        │   ├── AddComic.jsx
-        │   ├── Profile.jsx         # User settings, security (2FA) and themes
-        │   └── AdminUsers.jsx
+        ├── pages/              # Login, Onboarding, Dashboard, Collections, Add/Edit forms, Public views, Profile (2FA/themes), AdminUsers
         └── services/
             └── api.js          # REST client (JWT, multipart, 401 handling)
 ```
 
 | Layer | Technologies / Tools | Role & characteristics |
 | --- | --- | --- |
-| **Frontend (Presentation)** | **React**, **Vite**, **Tailwind CSS** | Dynamic user interface (SPA), responsive, with customizable themes (Library, Neon, Record Shop). |
+| **Frontend (Presentation)** | **React**, **Vite**, **Tailwind CSS** | Dynamic user interface (SPA), responsive, with customizable themes (*Geek0thek*, *Médiathèque*, *Comics*, *Library*, *Neon*, *Record Shop*). |
 | **Internationalization & UI** | **i18next**, **Lucide Icons** / **React Icons** | Multilingual support (FR, EN, NL), language detection and UI components (Top button, dynamic footer). |
-| **Backend (API / Server)** | **Node.js**, **Express.js** | REST API for data management, authentication and multipart processing (uploads). |
+| **Backend (API / Server)** | **Node.js**, **Express.js** | REST API for data management, authentication, automatic DB migrations, and multipart processing (uploads). |
 | **Security & Authentication** | **JWT (JSON Web Tokens)**, **bcrypt**, **express-rate-limit** | Secure authentication, password hashing, 2FA handling and anti-bot/rate-limiting protection. |
-| **Database (Data)** | **PostgreSQL** (`pg`) | Robust relational database with widened types (`TEXT`) to avoid label size limitations. |
-| **File Storage** | **Multer**, local file system | Local management and organization of record sleeves, comic covers and media images in `/uploads`. |
-| **External Services & APIs** | **Discogs API**, **MusicBrainz**, **Cover Art Archive**, **Google Books / Open Library** | Collection metadata and automatic information retrieval via barcode / ISBN. |
+| **Database (Data)** | **PostgreSQL** (`pg`) | Robust relational database with widened types (`TEXT`) and multi-collection schemas. |
+| **File Storage** | **Multer**, local file system | Local management and organization of covers and media images in `/uploads`. |
+| **External Services & APIs** | **Discogs**, **MusicBrainz**, **Cover Art Archive**, **Google Books / Open Library**, **TMDB**, **OMDb**, **TVmaze** | Collection metadata and automatic information retrieval via barcode / ISBN / title search. |
 | **Infrastructure & Host** | **Debian 12 (Bookworm)**, **Nginx** | Native self-hosted deployment on a dedicated VM with HTTPS reverse proxy and local DNS management (`dnsmasq`). |
 
 ---
@@ -163,7 +136,7 @@ The application runs under **Docker Compose** with **3 containers**: PostgreSQL 
 | **Free disk space** | 10 GB | 30 GB+ (uploaded/downloaded covers accumulate in `./uploads`) |
 | **Network** | Outgoing internet connection (egress) | — |
 
-> **Indicative RAM breakdown**: PostgreSQL ~500 MB, Node.js backend ~300 MB, nginx ~50 MB, the rest for the OS and Docker. Below 2 GB, barcode/ISBN imports (cover download + re-hosting) can become slow or trigger OOM errors.
+> **Indicative RAM breakdown**: PostgreSQL ~500 MB, Node.js backend ~300 MB, nginx ~50 MB, the rest for the OS and Docker. Below 2 GB, barcode/ISBN/metadata imports (cover download + re-hosting) can become slow or trigger OOM errors.
 
 ### Software (host prerequisites)
 
@@ -179,10 +152,11 @@ The application runs under **Docker Compose** with **3 containers**: PostgreSQL 
 The application requires an **outgoing internet connection** for:
 
 - **Vinyl imports**: MusicBrainz, Cover Art Archive, Discogs (if `DISCOGS_TOKEN` is set), Last.fm.
-- **Comic imports**: Google Books, Open Library.
+- **Comic & Book imports**: Google Books, Open Library.
+- **Movie & TV Series imports**: TMDB (if `TMDB_API_KEY` is set), OMDb (if `OMDB_API_KEY` is set), TVmaze.
 - **Update indicator**: GitHub API (private repository → `GITHUB_TOKEN`).
 
-Without egress, the application works normally (local collections, authentication) but barcode/ISBN imports fail (`502`).
+Without egress, the application works normally (local collections, authentication) but external metadata lookups fail (`502`).
 
 > The only required incoming port is **port 80** (frontend). PostgreSQL (5432) and the backend API (8080) remain **internal to the Docker network** and are not exposed on the host.
 
@@ -237,7 +211,7 @@ Create the installation directory (e.g. in `/opt`), clone your repository, then 
 sudo mkdir -p /opt && cd /opt
 
 # Clone the repository into the geek0thek folder (adjust your repository URL if needed)
-sudo git clone <url-of-git-repo> geek0thek
+sudo git clone https://github.com/Irwin0812/geek0thek.git geek0thek
 
 # Give ownership of the folder to your current user
 sudo chown -R $USER:$USER /opt/geek0thek
@@ -276,19 +250,19 @@ Open the `.env` file with your favorite editor (e.g. `nano .env`) and adjust the
    APP_URL=http://your_ip_address_here
    ```
 
-3. **Optional keys and tokens (Discogs, Google Books, Last.fm, GitHub):** Fill in your API keys if you want to enable the advanced metadata import features and the GitHub update indicator (leave them empty if you don't need them right away).
+3. **Optional keys and tokens (Discogs, Google Books, Last.fm, TMDB, OMDb, GitHub):** Fill in your API keys if you want to enable the advanced metadata import features and the GitHub update indicator (leave them empty if you don't need them right away).
 
 #### 4. Configuring storage folders and permissions
 
-The backend uses a local folder to persist sleeves and images securely on the host disk. Prepare this directory:
+The backend uses a local folder to persist covers and images securely on the host disk. Prepare this directory:
 
 ```bash
-mkdir -p uploads/vinyls uploads/comics
+mkdir -p uploads/vinyls uploads/comics uploads/movies uploads/games uploads/rpgs uploads/books
 
 # The backend container runs as UID 1000 (node user).
 # Set the right permissions to avoid write errors:
 sudo chown -R 1000:1000 uploads
-chmod 775 uploads uploads/vinyls uploads/comics
+chmod -R 775 uploads
 ```
 
 #### 5. Authenticating to the GHCR registry (if packages are not public)
@@ -360,7 +334,7 @@ Create a dedicated folder (e.g. `C:\geek0thek` or `C:\Users\YourName\geek0thek`)
 ```powershell
 mkdir C:\geek0thek
 cd C:\geek0thek
-git clone <url-of-git-repo> .
+git clone https://github.com/Irwin0812/geek0thek.git .
 ```
 
 - Verification: `dir` (or `ls` in Git Bash) displays `docker-compose.yml` and `.env.example` at the root of `C:\geek0thek`.
@@ -396,7 +370,7 @@ copy .env.example .env
 
     > **Note:** If port `80` is already in use on Windows (by IIS, Skype, another web server or a local service), set `APP_PORT=8080` and update `CORS_ORIGIN` / `APP_URL` accordingly (`http://your_local_ip:8080`).
 
-  - **Optional API keys:** Fill in Discogs, Google Books, Last.fm or GitHub tokens if needed, or leave them empty for now.
+  - **Optional API keys:** Fill in Discogs, Google Books, Last.fm, TMDB, OMDb or GitHub tokens if needed, or leave them empty for now.
 
 #### 4. Preparing storage folders
 
@@ -405,11 +379,10 @@ On Windows there is no `chown` or POSIX permissions (`chmod 775`): WSL 2 / Docke
 Create the local folders:
 
 ```powershell
-mkdir uploads\vinyls
-mkdir uploads\comics
+mkdir uploads\vinyls, uploads\comics, uploads\movies, uploads\games, uploads\rpgs, uploads\books
 ```
 
-- Verification: `C:\geek0thek\uploads\vinyls` and `C:\geek0thek\uploads\comics` exist. If the backend container encounters a write error on `uploads`, verify that Docker Desktop has access to the `C:` drive in *Settings > Resources > File sharing*.
+- Verification: the subfolders exist inside `C:\geek0thek\uploads\`. If the backend container encounters a write error on `uploads`, verify that Docker Desktop has access to the `C:` drive in *Settings > Resources > File sharing*.
 
 #### 5. Authenticating to the GHCR registry (if packages are private)
 
@@ -493,7 +466,7 @@ Move to your working folder (e.g. `C:\Users\your_user`) and clone or place the p
 
 ```powershell
 cd C:\Users\your_user
-git clone <url-of-git-repo> geek0thek
+git clone https://github.com/Irwin0812/geek0thek.git geek0thek
 cd geek0thek
 ```
 
@@ -503,7 +476,7 @@ The local structure is then as follows:
 geek0thek/
 ├── .env.example        # Environment variables template
 ├── database/init.sql   # Schema and initial data (admin seed)
-├── uploads/            # Sleeve storage folder (created automatically)
+├── uploads/            # Cover storage folder (created automatically)
 ├── backend/            # Express API
 └── frontend/           # React + Vite interface
 ```
@@ -520,7 +493,7 @@ CREATE DATABASE geek0thek OWNER vinyl;
 \q
 ```
 
-Then run the initialization script to set up the schema (`users`, `vinyls`, `comics` tables, public views) and the default administrator account (`admin` / `admin`):
+Then run the initialization script to set up the schema (collections tables, public views) and the default administrator account (`admin` / `admin`):
 
 ```powershell
 psql -U postgres -d geek0thek -f "C:\Users\your_user\geek0thek\database\init.sql"
@@ -560,7 +533,7 @@ NODE_ENV=development
 JWT_SECRET=your-long-random-secret-here
 CORS_ORIGIN=http://localhost:5173
 
-# --- Sleeve storage (absolute local path) ---------------
+# --- Cover storage (absolute local path) ----------------
 UPLOAD_DIR=C:\Users\your_user\geek0thek\uploads
 MAX_UPLOAD_MB=10
 
@@ -612,22 +585,6 @@ The application is now accessible in your browser at **`http://localhost:5173`**
   cd backend; npm install
   cd ../frontend; npm install
   ```
-
----
-
-## 💙 Support the project
-
-**Geek0thek is a solo project — designed, developed and hosted by a single developer, at their own expense.**
-Hosting (VM, database, cover storage), maintenance and ongoing development are entirely funded by the author.
-
-If this media library is useful to you and you'd like to help keep it running, you can make a **free donation** via PayPal:
-
-👉 **[Support the project with a PayPal donation](https://www.paypal.com/donate/?hosted_button_id=Y7LQW3UKPY5VN)**
-
-- **No minimum or maximum amount**: every contribution, of any size, is welcome and directly funds hosting and development.
-- The **"Support the project"** button is also permanently available in the application footer (it adapts to the active visual theme).
-
-Thank you for your support! 🙏
 
 ---
 
@@ -748,7 +705,7 @@ server {
     listen 443 ssl; # managed by Certbot
     server_name [your_domain_name];
 
-    # Large uploads (sleeves / comic covers)
+    # Large uploads (sleeves / covers)
     client_max_body_size 15m;
 
     # Let's Encrypt certificates (Certbot)
@@ -861,7 +818,7 @@ docker compose exec -T db pg_restore -U vinyl -d geek0thek --clean < backup.dump
 | Symptom | Likely cause / solution |
 | --- | --- |
 | Empty pages after login (navbar visible, no *Add* button, no lists) | `ProtectedRoute` was rendering `children` (undefined) as a **layout** route without `<Outlet/>` → fixed in `frontend/src/components/ProtectedRoute.jsx`. Rebuild + redeploy the frontend container: `docker compose up -d --build frontend` + **clear the browser cache** |
-| `502` on barcode lookup | No (or lost) internet connection on the server side (MusicBrainz unreachable) → check the VM's network egress |
+| `502` on barcode / metadata lookup | No (or lost) internet connection on the server side (external APIs unreachable) → check the VM's network egress |
 | `429` on barcode lookup | MusicBrainz quota reached (1 req/s) → retry after a few seconds |
 | `404` on barcode lookup | Record unknown to both sources (MusicBrainz and Discogs) for this EAN → fill in the record manually (a `404` from a single source is **not** blocking: the other one is returned) |
 | `401` / `403` on barcode lookup (Discogs) | Invalid/expired `DISCOGS_TOKEN` or missing permission → regenerate the token at <https://www.discogs.com/settings/developers> |
@@ -870,8 +827,8 @@ docker compose exec -T db pg_restore -U vinyl -d geek0thek --clean < backup.dump
 | `502` on ISBN lookup | No (or lost) internet connection on the server side (Google Books & Open Library unreachable) → check the VM's network egress |
 | `404` on ISBN lookup | ISBN unknown or not referenced in Google Books / Open Library → fill in the record manually |
 | `401` on an API call | Expired token → log in again |
-| `/uploads/...` images returning 403/404 | Check `chown -R 1000:1000 uploads` + `chmod 775` on the `vinyls/` and `comics/` subfolders on the host |
-| Collection not showing publicly (vinyl or comics) | The owner's *Visibility* toggle must be set to **Public** |
+| `/uploads/...` images returning 403/404 | Check `chown -R 1000:1000 uploads` + `chmod -R 775` on the media subfolders inside `uploads/` on the host |
+| Collection not showing publicly | The owner's *Visibility* toggle must be set to **Public** |
 | Port 80 in use on the VM | Change `APP_PORT` in `.env` (e.g. `APP_PORT=8080`) |
 | `column "acquired_date" does not exist` when editing a vinyl ("ADDED DATE" form) | Column missing from the `vinyls` table: known root cause = **the `public_vinyls` view (init.sql, `SELECT v.*`)** carries a PostgreSQL dependency on the old `year_acquired` column, which blocked the `DROP COLUMN` at the end of the migration and **rolled back** the `ADD COLUMN acquired_date`. Both scripts repair it with no side effects: `database/migrations/007_ensure_vinyl_acquired_date.sql` (psql) + auto-migration `vinyls.added-date` (`backend/src/config/db.js`, recreates the view identically after the drop). `GET /api/health` reports `schema_ok: false` as long as the column is missing |
 | `Incomplete database (missing column)` on POST/PUT `/api/vinyls` | Same cause: run `docker compose exec -T db psql -U vinyl -d geek0thek -f /dev/stdin < database/migrations/007_ensure_vinyl_acquired_date.sql` then `docker compose restart backend`; check the startup logs (`migration applied: vinyls.added-date`) |
