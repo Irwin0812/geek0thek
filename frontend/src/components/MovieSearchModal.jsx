@@ -133,6 +133,13 @@ export default function MovieSearchModal({ open, onClose, onPrefill, entryType =
   const toggleSource = (id) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]))
 
+  // Seules les sources COCHÉES ET actives (configurées côté backend) sont
+  // transmises : les sources grisées / non configurées ne sont JAMAIS envoyées.
+  const activeSources = useMemo(
+    () => selected.filter((id) => (status ? Boolean(status[id]) : true)),
+    [selected, status]
+  )
+
   // Recherche par MOTS-CLÉS (onglet « Mots-clés »).
   const runKeywordSearch = async (e) => {
     if (e && e.preventDefault) e.preventDefault()
@@ -142,7 +149,7 @@ export default function MovieSearchModal({ open, onClose, onPrefill, entryType =
     setLoading(true)
     setResults(null)
     try {
-      const data = await api.movies.search({ q: query, type: searchType, limit: 20, sources: selected })
+      const data = await api.movies.search({ q: query, type: searchType, limit: 20, sources: activeSources })
       setResults(data.data || [])
       setHasSearched(true)
     } catch (err) {

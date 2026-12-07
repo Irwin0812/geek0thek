@@ -119,6 +119,13 @@ export default function GameSearchModal({ open, onClose, onPrefill }) {
   const toggleSource = (id) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]))
 
+  // Seules les sources COCHÉES ET actives (configurées côté backend) sont
+  // transmises : les sources grisées / non configurées ne sont JAMAIS envoyées.
+  const activeSources = useMemo(
+    () => selected.filter((id) => (status ? Boolean(status[id]) : true)),
+    [selected, status]
+  )
+
   const runSearch = async (e) => {
     if (e && e.preventDefault) e.preventDefault()
     const query = q.trim()
@@ -127,7 +134,7 @@ export default function GameSearchModal({ open, onClose, onPrefill }) {
     setLoading(true)
     setResults(null)
     try {
-      const data = await api.games.search({ q: query, limit: 20, sources: selected })
+      const data = await api.games.search({ q: query, limit: 20, sources: activeSources })
       setResults(data.data || [])
       setHasSearched(true)
     } catch (err) {

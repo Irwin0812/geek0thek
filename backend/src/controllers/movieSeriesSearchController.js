@@ -93,14 +93,15 @@ function filterByType(records, type) {
  * @param {number} limit nombre maximal de fiches par source.
  * @returns {Promise<{ records: Array, sources: Object }>}
  */
-async function crossSearch(term, type = '', limit = 10) {
+async function crossSearch(term, type = '', limit = 10, wantedSources = null) {
   const q = String(term || '').replace(/\s+/g, ' ').trim();
   const maxLimit = Math.min(Math.max(Number(limit) || 10, 1), 25);
 
-  // Chaque source : fonction de recherche + drapeau « configurée ». Les
-  // sources non configurées ne sont PAS interrogées (message explicite dans
-  // `sources`, jamais d'erreur fatale). TVmaze (API publique) est toujours
-  // active mais ne renvoie QUE des séries.
+  // Chaque source : fonction de recherche + drapeau « configurée ». Seules les
+  // sources COCHÉES côté frontend (`wantedSources`, null = toutes) ET configurées
+  // sont EXÉCUTÉES ; les autres sont ignorées proprement (statut « skipped » /
+  // « unconfigured » dans `sources`, jamais d'erreur fatale). TVmaze (API
+  // publique) est toujours active mais ne renvoie QUE des séries.
   const jobs = [
     { key: 'tmdb', configured: tmdbConfigured(), run: () => tmdbSearch(q, type || 'movie', maxLimit) },
     { key: 'omdb', configured: omdbConfigured(), run: () => omdbSearch(q, type || 'movie', maxLimit) },
@@ -108,26 +109,36 @@ async function crossSearch(term, type = '', limit = 10) {
     { key: 'tvmaze', configured: tvmazeConfigured() && type !== 'movie', run: () => tvmazeSearch(q, maxLimit) },
   ];
 
+  // Une source est « active » (interrogée) seulement si elle est configurée ET
+  // cochée côté frontend. Les sources décochées / non configurées ne sont JAMAIS
+  // interrogées : la recherche globale n'est ni bloquée ni annulée par elles.
+  const isActive = (job) => job.configured && (!wantedSources || wantedSources.has(job.key));
+
   const settled = await Promise.allSettled(
-    jobs.map((j) => (j.configured ? j.run() : Promise.reject(new Error('non configurée'))))
+    jobs.map((j) => (isActive(j) ? j.run() : Promise.reject(new Error('ignorée'))))
   );
 
   const records = [];
   const sources = {};
   jobs.forEach((job, i) => {
-    const result = settled[i];
     if (!job.configured) {
       sources[job.key] = 'unconfigured';
       return;
     }
+    if (!isActive(job)) {
+      // Source configurée mais décochée côté frontend : ignorée proprement.
+      sources[job.key] = 'skipped';
+      return;
+    }
+    const result = settled[i];
     if (result.status === 'fulfilled') {
       sources[job.key] = 'ok';
       records.push(...(result.value || []));
     } else {
       const err = result.reason;
-      // Erreur « attendue » d'une source non configurée (défensive).
-      if (err && /non configurée/.test(err.message)) {
-        sources[job.key] = 'unconfigured';
+      // Erreur « attendue » d'une source ignorée (défensive).
+      if (err && /ignorée/.test(err.message)) {
+        sources[job.key] = 'skipped';
         return;
       }
       // Une source en échec (ex. OMDb 401 « Invalid API key ») ne doit JAMAIS
@@ -195,9 +206,21 @@ async function searchMovies(req, res, next) {
     }
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 25);
 
-    console.log(`[movies/search] q=${encodeURIComponent(q)} type=${type || 'tous'} limit=${limit}`);
+    // Filtre optionnel sur les sources : ?sources=tmdb,omdb,tvmaze. Présence du
+    // paramètre = uniquement celles cochées (une liste VIDE = aucune source) ;
+    // absence = toutes. Seules les sources COCHÉES ET configurées sont exécutées ;
+    // les autres sont ignorées proprement (jamais bloquantes).
+    const hasSourcesParam = req.query.sources !== undefined;
+    const wantedSources = String(req.query.sources || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const allowed = new Set(['tmdb', 'omdb', 'tvmaze']);
+    const filtered = hasSourcesParam ? new Set(wantedSources.filter((s) => allowed.has(s))) : null;
 
-    const { records, sources } = await crossSearch(q, type, limit);
+    console.log(`[movies/search] q=${encodeURIComponent(q)} type=${type || 'tous'} limit=${limit} sources=${filtered ? [...filtered].join(',') : 'toutes'}`);
+
+    const { records, sources } = await crossSearch(q, type, limit, filtered);
     let data = filterByType(records, type);
     data = data.slice(0, limit);
 

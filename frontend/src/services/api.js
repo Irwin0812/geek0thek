@@ -273,7 +273,10 @@ export const api = {
       const qs = new URLSearchParams()
       if (q) qs.set('q', q)
       if (limit) qs.set('limit', String(limit))
-      if (sources && sources.length) qs.set('sources', sources.join(','))
+      // `sources` est TOUJOURS transmis quand il est fourni (même vide) : une
+      // liste vide signifie « aucune source cochée » (le backend n'exécute rien),
+      // à distinguer de l'absence du paramètre (= toutes les sources).
+      if (sources) qs.set('sources', sources.join(','))
       const str = qs.toString()
       return request(`/games/search${str ? `?${str}` : ''}`)
     },
@@ -332,7 +335,10 @@ export const api = {
       const qs = new URLSearchParams()
       if (q) qs.set('q', q)
       if (limit) qs.set('limit', String(limit))
-      if (sources && sources.length) qs.set('sources', sources.join(','))
+      // `sources` est TOUJOURS transmis quand il est fourni (même vide) : une
+      // liste vide signifie « aucune source cochée » (le backend n'exécute rien),
+      // à distinguer de l'absence du paramètre (= toutes les sources).
+      if (sources) qs.set('sources', sources.join(','))
       const str = qs.toString()
       return request(`/tabletop/search${str ? `?${str}` : ''}`)
     },
@@ -458,7 +464,10 @@ export const api = {
       if (q) qs.set('q', q)
       if (type && type !== 'all') qs.set('type', type)
       if (limit) qs.set('limit', String(limit))
-      if (sources && sources.length) qs.set('sources', sources.join(','))
+      // `sources` est TOUJOURS transmis quand il est fourni (même vide) : une
+      // liste vide signifie « aucune source cochée » (le backend n'exécute rien),
+      // à distinguer de l'absence du paramètre (= toutes les sources).
+      if (sources) qs.set('sources', sources.join(','))
       const str = qs.toString()
       return request(`/movies/search${str ? `?${str}` : ''}`)
     },

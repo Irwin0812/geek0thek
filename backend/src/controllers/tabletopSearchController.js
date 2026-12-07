@@ -77,40 +77,54 @@ function sourceStatus(configured, err) {
  * échec ne bloque JAMAIS les autres (Promise.allSettled).
  * @returns {Promise<{ records: Array, sources: Object }>}
  */
-async function crossSearch(term, limit = 10) {
+async function crossSearch(term, limit = 10, wantedSources = null) {
   const q = String(term || '').replace(/\s+/g, ' ').trim();
   const maxLimit = Math.min(Math.max(Number(limit) || 10, 1), 25);
 
-  // Chaque source : fonction de recherche + drapeau « configurée ». Les
-  // sources non configurées ne sont PAS interrogées (message explicite dans
-  // `sources`, jamais d'erreur fatale).
+  // Chaque source : fonction de recherche + drapeau « configurée ». Seules les
+  // sources COCHÉES côté frontend (`wantedSources`, null = toutes) ET configurées
+  // sont EXÉCUTÉES ; les autres (BGG grisée / décochée, etc.) sont ignorées
+  // proprement (statut « skipped » / « unconfigured », jamais d'erreur fatale).
   const jobs = [
     { key: 'bgg', configured: bggConfigured(), run: () => bggSearch(q, maxLimit) },
     { key: 'thebgdb', configured: thebgdbConfigured(), run: () => thebgdbSearch(q, maxLimit) },
   ];
 
+  // Une source est « active » (interrogée) seulement si elle est configurée ET
+  // cochée côté frontend. Les sources décochées / non configurées ne sont JAMAIS
+  // interrogées : la recherche globale n'est ni bloquée ni annulée par elles.
+  const isActive = (job) => job.configured && (!wantedSources || wantedSources.has(job.key));
+
   const settled = await Promise.allSettled(
-    jobs.map((j) => (j.configured ? j.run() : Promise.reject(new Error('non configurée'))))
+    jobs.map((j) => (isActive(j) ? j.run() : Promise.reject(new Error('ignorée'))))
   );
 
   const records = [];
   const sources = {};
   jobs.forEach((job, i) => {
-    const result = settled[i];
     if (!job.configured) {
       sources[job.key] = 'unconfigured';
       return;
     }
+    if (!isActive(job)) {
+      // Source configurée mais décochée côté frontend : ignorée proprement.
+      sources[job.key] = 'skipped';
+      return;
+    }
+    const result = settled[i];
     if (result.status === 'fulfilled') {
       sources[job.key] = 'ok';
       records.push(...(result.value || []));
     } else {
       const err = result.reason;
-      // Erreur « attendue » d'une source non configurée (défensive).
-      if (err && /non configurée/.test(err.message)) {
-        sources[job.key] = 'unconfigured';
+      // Erreur « attendue » d'une source ignorée (défensive).
+      if (err && /ignorée/.test(err.message)) {
+        sources[job.key] = 'skipped';
         return;
       }
+      // Une source en échec ne doit JAMAIS faire échouer la recherche globale :
+      // on logge proprement côté serveur et on continue avec les autres sources.
+      console.warn(`[tabletop/search] Source « ${job.key} » en échec : ${err ? err.message : 'inconnue'}`);
       sources[job.key] = `error: ${err ? err.message : 'inconnue'}`;
     }
   });
@@ -153,19 +167,24 @@ async function searchTabletops(req, res, next) {
     }
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 25);
 
-    // Filtre optionnel sur les sources : ?sources=bgg,thebgdb (par défaut : toutes).
+    // Filtre optionnel sur les sources : ?sources=bgg,thebgdb. Présence du
+    // paramètre = uniquement celles cochées (une liste VIDE = aucune source) ;
+    // absence = toutes. Seules les sources COCHÉES ET configurées sont exécutées.
+    const hasSourcesParam = req.query.sources !== undefined;
     const wantedSources = String(req.query.sources || '')
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     const allowed = new Set(['bgg', 'thebgdb']);
-    const filtered = wantedSources.length > 0 ? wantedSources.filter((s) => allowed.has(s)) : null;
+    // Set des sources COCHÉES (null = toutes) : seules celles-ci sont exécutées.
+    const filtered = hasSourcesParam ? new Set(wantedSources.filter((s) => allowed.has(s))) : null;
 
-    console.log(`[tabletop/search] q=${encodeURIComponent(q)} limit=${limit} sources=${filtered ? filtered.join(',') : 'toutes'}`);
+    console.log(`[tabletop/search] q=${encodeURIComponent(q)} limit=${limit} sources=${filtered ? [...filtered].join(',') : 'toutes'}`);
 
-    const { records, sources } = await crossSearch(q, limit);
-    // Filtre source (si demandé) + borne finale.
-    let data = filtered ? records.filter((r) => filtered.includes(r.source)) : records;
+    // Seules les sources cochées ET configurées sont interrogées (les autres
+    // sont ignorées proprement) ; la borne finale plafonne la liste.
+    const { records, sources } = await crossSearch(q, limit, filtered);
+    let data = records;
     data = data.slice(0, limit);
 
     console.log(`[tabletop/search] Résultat final : ${data.length} fiche(s). Sources : ${JSON.stringify(sources)}.`);
