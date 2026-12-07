@@ -130,6 +130,10 @@ async function crossSearch(term, type = '', limit = 10) {
         sources[job.key] = 'unconfigured';
         return;
       }
+      // Une source en échec (ex. OMDb 401 « Invalid API key ») ne doit JAMAIS
+      // faire échouer la recherche globale : on logge proprement côté serveur et
+      // on continue avec les autres sources (TMDb / TVmaze).
+      console.warn(`[movies/search] Source « ${job.key} » en échec : ${err ? err.message : 'inconnue'}`);
       sources[job.key] = `error: ${err ? err.message : 'inconnue'}`;
     }
   });
