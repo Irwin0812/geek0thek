@@ -108,7 +108,15 @@ async function login(req, res, next) {
     // 2FA ACTIVÉE : première étape validée (login + mot de passe corrects) —
     // on renvoie un jeton temporaire dédié à la vérification TOTP, jamais le
     // JWT de session complet.
-    if (user.totp_enabled === true && user.totp_secret) {
+    //
+    // EXCEPTION iOS : l'application native iOS s'identifie via l'en-tête
+    // `X-Client: ios` (APIClient.swift). Sur iOS uniquement, on ne bloque PAS
+    // la connexion sur l'étape 2FA : le JWT de session complet est délivré
+    // directement après validation du login + mot de passe. La sécurité iOS
+    // repose sur Face ID / Touch ID (LAContext) + Keychain, pas sur le TOTP.
+    // Le web conserve l'obligation 2FA inchangée.
+    const isIOSClient = String(req.headers['x-client'] || '').toLowerCase() === 'ios';
+    if (user.totp_enabled === true && user.totp_secret && !isIOSClient) {
       const tempToken = jwt.sign(
         { sub: user.id, role: user.role, type: 'totp' },
         env.jwt.secret,
