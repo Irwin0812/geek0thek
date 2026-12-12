@@ -31,6 +31,11 @@
  * est introuvable, si l'API GitHub est injoignable ou si le quota est atteint,
  * l'endpoint renvoie { status: 'unknown', updateAvailable: false } : le
  * bouton reste simplement masqué (jamais de faux positif).
+ *
+ * Nom de la release affiché dans le footer (« Version: … ») : `releases/latest`
+ * en direct (cache 10 min), avec fallback sur le tag embarqué au build
+ * (process.env.RELEASE_TAG / version.json — cf. getEmbeddedReleaseTag) :
+ * JAMAIS de valeur codée en dur obsolète dans le code source.
  */
 
 const { execFileSync } = require('child_process');
@@ -125,7 +130,7 @@ async function getLatestCommit() {
 }
 
 // ------------------------------------------------------------
-// Dernière release GitHub (nom affiché dans le footer, ex. « Geek0thek v1.2 »).
+// Dernière release GitHub (nom affiché dans le footer, ex. « V2.0.1 »).
 // Cache mémoire de 10 minutes : l'API publique GitHub est limitée à 60 req/h
 // par IP — le cache évite d'épuiser le quota quand /api/version est appelé
 // régulièrement (footer + bouton « Mise à jour disponible »).
@@ -134,10 +139,37 @@ const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
 let releaseCache = { value: null, fetchedAt: 0 };
 
 /**
+ * Tag de la dernière release GitHub EMBARQUÉ dans l'image au build :
+ *   1. process.env.RELEASE_TAG — injecté par le workflow GitHub Actions
+ *      (--build-arg RELEASE_TAG=…, cf. Dockerfile) ;
+ *   2. /app/version.json (clé « releaseTag », généré au build).
+ * C'est la release réellement publiée AU BUILD de l'image : fallback fiable
+ * quand l'API GitHub est injoignable / quota atteint — JAMAIS de valeur
+ * codée en dur obsolète dans le code source. Renvoie '' si absent.
+ */
+function getEmbeddedReleaseTag() {
+  const fromEnv = String(process.env.RELEASE_TAG || '').trim();
+  if (fromEnv) return fromEnv;
+
+  try {
+    const versionFile = path.join(__dirname, '..', '..', 'version.json');
+    const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8'));
+    const fromFile = String((parsed && parsed.releaseTag) || '').trim();
+    if (fromFile) return fromFile;
+  } catch {
+    /* version.json absent ou illisible : aucun tag embarqué */
+  }
+
+  return '';
+}
+
+/**
  * Nom de la dernière release GitHub : `releases/latest` du dépôt de
- * référence. Renvoie le nom de la release (`name`, fallback `tag_name`) ou
- * null si l'API est injoignable / quota atteint — jamais d'erreur remontée.
- * Résultat mis en cache 10 minutes (cf. RELEASE_CACHE_TTL_MS).
+ * référence. Renvoie le nom de la release (`name`, fallback `tag_name`) —
+ * ex. « V2.0.1 » — ou, si l'API est injoignable / quota atteint, le tag
+ * embarqué au build (cf. getEmbeddedReleaseTag) ; null seulement si aucun
+ * des deux n'est disponible. Jamais d'erreur remontée. Résultat live mis en
+ * cache 10 minutes (cf. RELEASE_CACHE_TTL_MS).
  */
 async function getLatestReleaseName() {
   const now = Date.now();
@@ -155,15 +187,20 @@ async function getLatestReleaseName() {
 
   try {
     const res = await fetch(`${GITHUB_API}/repos/${GITHUB_REPO}/releases/latest`, { headers });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const name = (data && (data.name || data.tag_name)) || null;
-    if (!name) return null;
-    releaseCache = { value: String(name), fetchedAt: now };
-    return releaseCache.value;
+    if (res.ok) {
+      const data = await res.json();
+      const name = (data && (data.name || data.tag_name)) || null;
+      if (name) {
+        releaseCache = { value: String(name), fetchedAt: now };
+        return releaseCache.value;
+      }
+    }
   } catch {
-    return null;
+    /* API GitHub injoignable / quota atteint : fallback embarqué ci-dessous */
   }
+
+  // Fallback : tag de la release embarqué au build (jamais codé en dur).
+  return getEmbeddedReleaseTag() || null;
 }
 
 /**
@@ -206,4 +243,4 @@ async function getUpdateStatus() {
   };
 }
 
-module.exports = { getUpdateStatus, getLatestReleaseName, GITHUB_REPO };
+module.exports = { getUpdateStatus, getLatestReleaseName, getEmbeddedReleaseTag, GITHUB_REPO };

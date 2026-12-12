@@ -38,7 +38,7 @@ import { api } from '../services/api.js'
  *     — uniquement sur la démo / selon la configuration active.)
  *     BLOC 3 (droite) : le lien « Version: <nom de la dernière release GitHub> »
  *     (footer.version + releaseName dynamique de /api/version, ex. « Version:
- *     Geek0thek v1.2 ») vers https://github.com/Irwin0812/geek0thek/releases/
+ *     V2.0.1 ») vers https://github.com/Irwin0812/geek0thek/releases/
  *     latest, aligné à droite (md:text-right), jamais tronqué, en accent doré
  *     (--accent-strong).
  *
@@ -60,8 +60,9 @@ export default function Footer() {
   // GitHub est injoignable / quota atteint, le libellé « Commit: … » reste
   // totalement masqué.
   const [version, setVersion] = useState('')
-  // Nom de la dernière release GitHub (ex. « Geek0thek v1.2 ») — fourni par
-  // /api/version (releases/latest, cache mémoire 10 min côté backend).
+  // Nom de la dernière release GitHub (ex. « V2.0.1 ») — fourni par
+  // /api/version (releases/latest en direct, cache mémoire 10 min côté
+  // backend ; fallback sur le tag embarqué au build si l'API est injoignable).
   const [releaseName, setReleaseName] = useState('')
 
   useEffect(() => {
@@ -143,7 +144,7 @@ export default function Footer() {
         </div>
 
         {/* BLOC 3 — DROITE (desktop) : lien « Version: <nom de la dernière
-            release GitHub> » (ex. « Version: Geek0thek v1.2 ») vers la page
+            release GitHub> » (ex. « Version: V2.0.1 ») vers la page
             releases/latest du dépôt, aligné à droite (md:text-right), jamais
             tronqué ; centré sur mobile. Accent doré (--accent-strong). */}
         <a

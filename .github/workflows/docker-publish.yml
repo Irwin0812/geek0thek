@@ -37,6 +37,18 @@ jobs:
         id: var
         run: echo "username=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
+      - name: Récupération du tag de la dernière release GitHub
+        # Tag embarqué dans l'image backend (ENV RELEASE_TAG + version.json) :
+        # le footer « Version: … » l'affiche en fallback quand l'API GitHub est
+        # injoignable / quota atteint — jamais de valeur codée en dur.
+        id: release
+        run: |
+          TAG=$(curl -fsSL -H "Accept: application/vnd.github.v3+json" \
+            -H "User-Agent: Geek0thek-CI" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
+            | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const j=JSON.parse(d);console.log(j.tag_name||'')}catch(e){console.log('')}})")
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Build & push backend
         uses: docker/build-push-action@v6
         with:
@@ -46,8 +58,12 @@ jobs:
           # GIT_COMMIT : hash du commit déployé, injecté dans l'image (ENV +
           # version.json) pour l'indicateur « Mise à jour disponible » quand le
           # dossier .git est absent du conteneur.
+          # RELEASE_TAG : tag de la dernière release GitHub au build, source de
+          # vérité embarquée du libellé « Version: … » du footer (fallback hors
+          # ligne de l'API releases/latest).
           build-args: |
             GIT_COMMIT=${{ github.sha }}
+            RELEASE_TAG=${{ steps.release.outputs.tag }}
           tags: ghcr.io/${{ steps.var.outputs.username }}/geek0thek-backend:latest
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend

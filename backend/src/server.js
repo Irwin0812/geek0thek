@@ -12,7 +12,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const env = require('./config/env');
 const { pool, migrate } = require('./config/db');
-const { getUpdateStatus } = require('./utils/githubClient');
+const { getUpdateStatus, getEmbeddedReleaseTag } = require('./utils/githubClient');
 // Rappel de sécurité semestriel (comptes SANS 2FA) : tâche planifiée qui envoie
 // un e-mail d'information tous les 6 mois aux utilisateurs n'ayant pas activé
 // la 2FA. Démarrée une fois la base disponible (cf. ensureDbReady).
@@ -322,10 +322,11 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/version', async (req, res) => {
   try {
     const status = await getUpdateStatus();
-    // Nom de la dernière release GitHub (footer, ex. « Geek0thek v1.2 ») :
-    // fallback statique si l'API GitHub est injoignable / quota atteint — le
+    // Nom de la dernière release GitHub (footer, ex. « V2.0.1 ») : fourni par
+    // getLatestReleaseName() — API `releases/latest` en direct (cache 10 min),
+    // fallback sur le tag embarqué au build (RELEASE_TAG / version.json). Le
     // footer n'affiche JAMAIS un libellé vide.
-    const releaseName = status.releaseName || 'Geek0thek v1.4';
+    const releaseName = status.releaseName || '';
     // Diagnostic : journaliser TOUJOURS la valeur exacte renvoyée — si le
     // bouton « Mise à jour disponible » ne s'affiche pas, les logs du
     // conteneur backend (docker logs geek0thek-backend) révèlent immédiatement
@@ -343,7 +344,9 @@ app.get('/api/version', async (req, res) => {
     return res.json({ ...status, releaseName });
   } catch (err) {
     console.error('[version] vérification GitHub impossible :', err.message);
-    return res.json({ status: 'unknown', updateAvailable: false, localCommit: null, remoteCommit: null, commit: null, releaseName: 'Geek0thek v1.2' });
+    // Fallback ultime : tag de la release embarqué au build (RELEASE_TAG /
+    // version.json) — jamais une valeur codée en dur obsolète.
+    return res.json({ status: 'unknown', updateAvailable: false, localCommit: null, remoteCommit: null, commit: null, releaseName: getEmbeddedReleaseTag() || '' });
   }
 });
 
