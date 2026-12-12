@@ -12,12 +12,12 @@ WORKDIR /app
 ARG GIT_COMMIT=""
 ENV GIT_COMMIT=${GIT_COMMIT}
 
-# Tag de la dernière release GitHub au moment du build (injecté par le
-# workflow via --build-arg RELEASE_TAG=…) : source de vérité embarquée du
+# Nom de la dernière release GitHub au moment du build (injecté par le
+# workflow via --build-arg RELEASE_NAME=…) : source de vérité embarquée du
 # libellé « Version: … » du footer quand l'API GitHub est injoignable /
-# quota atteint (cf. getEmbeddedReleaseTag dans githubClient.js).
-ARG RELEASE_TAG=""
-ENV RELEASE_TAG=${RELEASE_TAG}
+# quota atteint (cf. getEmbeddedReleaseName dans githubClient.js).
+ARG RELEASE_NAME=""
+ENV RELEASE_NAME=${RELEASE_NAME}
 
 # Dépendances d'abord (cache des couches)
 COPY package*.json ./
@@ -29,7 +29,7 @@ COPY src ./src
 # version.json généré au build : 2e source de vérité du commit déployé
 # (fallback de process.env.GIT_COMMIT dans githubClient.js) + tag de la
 # dernière release GitHub embarqué (fallback du libellé « Version: … »).
-RUN printf '{ "commit": "%s", "releaseTag": "%s" }\n' "${GIT_COMMIT}" "${RELEASE_TAG}" > /app/version.json
+RUN printf '{ "commit": "%s", "releaseName": "%s" }\n' "${GIT_COMMIT}" "${RELEASE_NAME}" > /app/version.json
 
 # Dossier de uploads (monté en volume ./uploads -> /app/uploads)
 RUN mkdir -p /app/uploads && chown -R node:node /app/uploads

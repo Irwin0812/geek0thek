@@ -34,7 +34,7 @@
  *
  * Nom de la release affiché dans le footer (« Version: … ») : `releases/latest`
  * en direct (cache 10 min), avec fallback sur le tag embarqué au build
- * (process.env.RELEASE_TAG / version.json — cf. getEmbeddedReleaseTag) :
+ * (process.env.RELEASE_NAME / version.json — cf. getEmbeddedReleaseName) :
  * JAMAIS de valeur codée en dur obsolète dans le code source.
  */
 
@@ -139,25 +139,26 @@ const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
 let releaseCache = { value: null, fetchedAt: 0 };
 
 /**
- * Tag de la dernière release GitHub EMBARQUÉ dans l'image au build :
- *   1. process.env.RELEASE_TAG — injecté par le workflow GitHub Actions
- *      (--build-arg RELEASE_TAG=…, cf. Dockerfile) ;
- *   2. /app/version.json (clé « releaseTag », généré au build).
+ * Nom de la dernière release GitHub EMBARQUÉ dans l'image au build :
+ *   1. process.env.RELEASE_NAME — injecté par le workflow GitHub Actions
+ *      (--build-arg RELEASE_NAME=…, cf. Dockerfile) ;
+ *   2. /app/version.json (clé « releaseName », généré au build).
  * C'est la release réellement publiée AU BUILD de l'image : fallback fiable
  * quand l'API GitHub est injoignable / quota atteint — JAMAIS de valeur
- * codée en dur obsolète dans le code source. Renvoie '' si absent.
+ * codée en dur obsolète dans le code source. Même règle que le chemin live
+ * (`name` prioritaire, ex. « V2.0.1 »). Renvoie '' si absent.
  */
-function getEmbeddedReleaseTag() {
-  const fromEnv = String(process.env.RELEASE_TAG || '').trim();
+function getEmbeddedReleaseName() {
+  const fromEnv = String(process.env.RELEASE_NAME || '').trim();
   if (fromEnv) return fromEnv;
 
   try {
     const versionFile = path.join(__dirname, '..', '..', 'version.json');
     const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8'));
-    const fromFile = String((parsed && parsed.releaseTag) || '').trim();
+    const fromFile = String((parsed && parsed.releaseName) || '').trim();
     if (fromFile) return fromFile;
   } catch {
-    /* version.json absent ou illisible : aucun tag embarqué */
+    /* version.json absent ou illisible : aucun nom embarqué */
   }
 
   return '';
@@ -166,8 +167,8 @@ function getEmbeddedReleaseTag() {
 /**
  * Nom de la dernière release GitHub : `releases/latest` du dépôt de
  * référence. Renvoie le nom de la release (`name`, fallback `tag_name`) —
- * ex. « V2.0.1 » — ou, si l'API est injoignable / quota atteint, le tag
- * embarqué au build (cf. getEmbeddedReleaseTag) ; null seulement si aucun
+ * ex. « V2.0.1 » — ou, si l'API est injoignable / quota atteint, le nom
+ * embarqué au build (cf. getEmbeddedReleaseName) ; null seulement si aucun
  * des deux n'est disponible. Jamais d'erreur remontée. Résultat live mis en
  * cache 10 minutes (cf. RELEASE_CACHE_TTL_MS).
  */
@@ -199,8 +200,8 @@ async function getLatestReleaseName() {
     /* API GitHub injoignable / quota atteint : fallback embarqué ci-dessous */
   }
 
-  // Fallback : tag de la release embarqué au build (jamais codé en dur).
-  return getEmbeddedReleaseTag() || null;
+  // Fallback : nom de la release embarqué au build (jamais codé en dur).
+  return getEmbeddedReleaseName() || null;
 }
 
 /**
@@ -243,4 +244,4 @@ async function getUpdateStatus() {
   };
 }
 
-module.exports = { getUpdateStatus, getLatestReleaseName, getEmbeddedReleaseTag, GITHUB_REPO };
+module.exports = { getUpdateStatus, getLatestReleaseName, getEmbeddedReleaseName, GITHUB_REPO };

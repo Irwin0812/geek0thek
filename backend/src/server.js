@@ -12,7 +12,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const env = require('./config/env');
 const { pool, migrate } = require('./config/db');
-const { getUpdateStatus, getEmbeddedReleaseTag } = require('./utils/githubClient');
+const { getUpdateStatus, getEmbeddedReleaseName } = require('./utils/githubClient');
 // Rappel de sécurité semestriel (comptes SANS 2FA) : tâche planifiée qui envoie
 // un e-mail d'information tous les 6 mois aux utilisateurs n'ayant pas activé
 // la 2FA. Démarrée une fois la base disponible (cf. ensureDbReady).
@@ -324,7 +324,7 @@ app.get('/api/version', async (req, res) => {
     const status = await getUpdateStatus();
     // Nom de la dernière release GitHub (footer, ex. « V2.0.1 ») : fourni par
     // getLatestReleaseName() — API `releases/latest` en direct (cache 10 min),
-    // fallback sur le tag embarqué au build (RELEASE_TAG / version.json). Le
+    // fallback sur le nom embarqué au build (RELEASE_NAME / version.json). Le
     // footer n'affiche JAMAIS un libellé vide.
     const releaseName = status.releaseName || '';
     // Diagnostic : journaliser TOUJOURS la valeur exacte renvoyée — si le
@@ -344,9 +344,9 @@ app.get('/api/version', async (req, res) => {
     return res.json({ ...status, releaseName });
   } catch (err) {
     console.error('[version] vérification GitHub impossible :', err.message);
-    // Fallback ultime : tag de la release embarqué au build (RELEASE_TAG /
+    // Fallback ultime : nom de la release embarqué au build (RELEASE_NAME /
     // version.json) — jamais une valeur codée en dur obsolète.
-    return res.json({ status: 'unknown', updateAvailable: false, localCommit: null, remoteCommit: null, commit: null, releaseName: getEmbeddedReleaseTag() || '' });
+    return res.json({ status: 'unknown', updateAvailable: false, localCommit: null, remoteCommit: null, commit: null, releaseName: getEmbeddedReleaseName() || '' });
   }
 });
 
