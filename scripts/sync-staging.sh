@@ -113,7 +113,7 @@ RUNNING_SHA="$(docker inspect geek0thek-backend --format '{{range .Config.Env}}{
 
 NEED_PULL=false
 if [ "$RUNNING_SHA" != "$LOCAL_SHA" ]; then
-  log "Image backend obsolète (embarque ${RUNNING_SHA:0:7:-inconnu}, attendu ${LOCAL_SHA:0:7}) — pull + recréation."
+  log "Image backend obsolète (embarque ${RUNNING_SHA:0:7}, attendu ${LOCAL_SHA:0:7}) — pull + recréation."
   NEED_PULL=true
 fi
 
