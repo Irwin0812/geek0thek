@@ -99,6 +99,12 @@ if [ "$PROD_SHA" != "$LOCAL_SHA" ]; then
     log "ERREUR: git reset impossible — conteneurs non modifiés."
     exit 1
   fi
+  # Le reset vient de remplacer le script lui-même sur disque : on relance la
+  # NOUVELLE version (bash lit le fichier au fur et à mesure, exécuter la suite
+  # avec l'ancien contenu en mémoire serait une course). Au 2e passage,
+  # local == prod donc pas de reset : le script continue normalement sur la
+  # vérification des images.
+  exec bash "$REPO_DIR/scripts/sync-staging.sh"
 fi
 
 # ------------------------------------------------------------
