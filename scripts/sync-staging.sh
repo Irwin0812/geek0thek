@@ -20,12 +20,18 @@
 #   1. `git fetch` de la branche main du dépôt de PRODUCTION
 #      (https://github.com/Irwin0812/geek0thek.git — repo public,
 #      fetch anonyme, aucun jeton requis).
-#   2. Si le commit local == commit prod : sortie silencieuse.
-#   3. Sinon : `git reset --hard <commit prod>` — aligne l'arborescence
-#      (dont docker-compose.yml → mêmes images ghcr.io/…:latest que la
-#      prod, donc MÊME version / commit affichés dans le footer).
-#   4. `docker compose pull backend frontend` puis
+#   2. Si le commit local != commit prod : `git reset --hard <commit prod>`
+#      — aligne l'arborescence (dont docker-compose.yml → mêmes images
+#      ghcr.io/…:latest que la prod, donc MÊME version / commit affichés
+#      dans le footer).
+#   3. Si le SHA embarqué dans l'image backend EN COURS (env GIT_COMMIT)
+#      != commit local : `docker compose pull backend frontend` puis
 #      `docker compose up -d --force-recreate backend frontend`.
+#      Cette 2e vérification rend le script AUTO-RÉPARATEUR face au décalage
+#      naturel entre le push git et la fin du build GitHub Actions : même si
+#      un premier passage a eu lieu avant que les nouvelles images ne soient
+#      publiées sur GHCR, le passage suivant (<= 5 min) détecte l'image
+#      obsolète et la remplace.
 #
 # SÉCURITÉ — données locales de staging JAMAIS touchées :
 #   - data/ (PostgreSQL), uploads/ (jaquettes) et .env sont NON
@@ -80,56 +86,67 @@ fi
 PROD_SHA="$(git rev-parse FETCH_HEAD)"
 LOCAL_SHA="$(git rev-parse HEAD)"
 
-# À jour : sortie silencieuse (évite le spam du log toutes les 5 min).
-if [ "$PROD_SHA" = "$LOCAL_SHA" ]; then
-  exit 0
-fi
-
-log "Nouveau commit prod détecté : ${LOCAL_SHA:0:7} -> ${PROD_SHA:0:7}"
-
-# Sauvegarde de l'ancien commit (branche locale uniquement, pas de push).
-git branch -f "backup/pre-sync-$(date +%Y%m%d-%H%M%S)" "$LOCAL_SHA" 2>/dev/null || true
-
 # ------------------------------------------------------------
-# 2. Aligner l'arborescence sur la prod. `reset --hard` ne touche
-#    QUE les fichiers trackés : data/, uploads/ et .env (non
-#    trackés, cf. .gitignore) sont préservés à 100 %.
+# 2. Aligner l'arborescence sur la prod si besoin. `reset --hard`
+#    ne touche QUE les fichiers trackés : data/, uploads/ et .env
+#    (non trackés, cf. .gitignore) sont préservés à 100 %.
 # ------------------------------------------------------------
-if ! git reset --hard "$PROD_SHA"; then
-  log "ERREUR: git reset impossible — conteneurs non modifiés."
-  exit 1
-fi
-
-# ------------------------------------------------------------
-# 3. Tirer les images de la PRODUCTION (mêmes tags :latest que la
-#    prod — c'est ce qui garantit le même commit / la même version
-#    affichés dans le footer staging). Connexion GHCR optionnelle
-#    via CR_PAT du .env local (les packages étant publics, le pull
-#    anonyme fonctionne aussi — le login n'est qu'un filet de
-#    sécurité si le dépôt devenait privé).
-# ------------------------------------------------------------
-if [ -f .env ]; then
-  CR_PAT="$(grep '^CR_PAT=' .env | cut -d= -f2- || true)"
-  if [ -n "$CR_PAT" ]; then
-    echo "$CR_PAT" | docker login ghcr.io -u Irwin0812 --password-stdin >/dev/null 2>&1 || true
+if [ "$PROD_SHA" != "$LOCAL_SHA" ]; then
+  log "Nouveau commit prod détecté : ${LOCAL_SHA:0:7} -> ${PROD_SHA:0:7}"
+  # Sauvegarde de l'ancien commit (branche locale uniquement, pas de push).
+  git branch -f "backup/pre-sync-$(date +%Y%m%d-%H%M%S)" "$LOCAL_SHA" 2>/dev/null || true
+  if ! git reset --hard "$PROD_SHA"; then
+    log "ERREUR: git reset impossible — conteneurs non modifiés."
+    exit 1
   fi
 fi
 
-if ! docker compose pull backend frontend; then
-  log "ERREUR: docker compose pull impossible — conteneurs non modifiés."
-  exit 1
+# ------------------------------------------------------------
+# 3. Vérifier que l'image backend EN COURS embarque bien le commit
+#    local (env GIT_COMMIT injectée au build par GitHub Actions).
+#    C'est cette comparaison qui garantit le MÊME commit affiché dans
+#    le footer staging que sur la prod, et qui auto-répare le décalage
+#    push git / fin du build CI.
+# ------------------------------------------------------------
+# docker inspect renvoie les env sous forme "K=V" : on extrait la valeur.
+RUNNING_SHA="$(docker inspect geek0thek-backend --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep '^GIT_COMMIT=' | cut -d= -f2- | tr -d '[:space:]')"
+
+NEED_PULL=false
+if [ "$RUNNING_SHA" != "$LOCAL_SHA" ]; then
+  log "Image backend obsolète (embarque ${RUNNING_SHA:0:7:-inconnu}, attendu ${LOCAL_SHA:0:7}) — pull + recréation."
+  NEED_PULL=true
 fi
 
 # ------------------------------------------------------------
-# 4. Recréer UNIQUEMENT backend + frontend (commande exacte du
-#    déploiement prod). Le service db n'est PAS ciblé : son
-#    conteneur et son volume ./data restent intacts.
+# 4. Tirer les images de la PRODUCTION (mêmes tags :latest que la
+#    prod). Connexion GHCR optionnelle via CR_PAT du .env local
+#    (les packages étant publics, le pull anonyme fonctionne aussi —
+#    le login n'est qu'un filet de sécurité si le dépôt devenait privé).
 # ------------------------------------------------------------
-if docker compose up -d --force-recreate backend frontend; then
-  log "Staging synchronisée sur ${PROD_SHA:0:7} (images prod). État des conteneurs :"
-  docker compose ps >> "$LOG_FILE" 2>&1 || true
-  log "OK — staging alignée sur la prod (${PROD_SHA:0:7})."
-else
-  log "ERREUR: docker compose up a échoué — vérifier 'docker compose logs'."
-  exit 1
+if [ "$NEED_PULL" = true ]; then
+  if [ -f .env ]; then
+    CR_PAT="$(grep '^CR_PAT=' .env | cut -d= -f2- || true)"
+    if [ -n "$CR_PAT" ]; then
+      echo "$CR_PAT" | docker login ghcr.io -u Irwin0812 --password-stdin >/dev/null 2>&1 || true
+    fi
+  fi
+
+  if ! docker compose pull backend frontend; then
+    log "ERREUR: docker compose pull impossible — conteneurs non modifiés."
+    exit 1
+  fi
+
+  # ------------------------------------------------------------
+  # 5. Recréer UNIQUEMENT backend + frontend (commande exacte du
+  #    déploiement prod). Le service db n'est PAS ciblé : son
+  #    conteneur et son volume ./data restent intacts.
+  # ------------------------------------------------------------
+  if docker compose up -d --force-recreate backend frontend; then
+    log "Staging synchronisée sur ${LOCAL_SHA:0:7} (images prod). État des conteneurs :"
+    docker compose ps >> "$LOG_FILE" 2>&1 || true
+    log "OK — staging alignée sur la prod (${LOCAL_SHA:0:7})."
+  else
+    log "ERREUR: docker compose up a échoué — vérifier 'docker compose logs'."
+    exit 1
+  fi
 fi

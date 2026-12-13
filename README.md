@@ -640,8 +640,9 @@ The staging VM (`172.16.2.75`, `/opt/geek0thek-staging`) is kept **automatically
 
 1. Every 5 minutes, a cron job on the staging VM runs `scripts/sync-staging.sh`:
    - It fetches the latest commit of the **production** repository (`Irwin0812/geek0thek`, public — anonymous fetch, no token needed).
-   - If the local commit already matches: it exits silently (no-op).
-   - Otherwise it runs `git reset --hard <prod commit>`, then `docker compose pull backend frontend` and `docker compose up -d --force-recreate backend frontend`.
+   - If the local git commit differs from prod: it runs `git reset --hard <prod commit>` (tracked files only — `data/`, `uploads/` and `.env` are untracked and preserved; a `backup/pre-sync-<date>` branch is kept before each reset).
+   - It then compares the commit SHA **embedded in the running backend image** (`GIT_COMMIT` env, baked at build) with the local commit. If it differs (e.g. the first run happened before GitHub Actions finished building the new images), it runs `docker compose pull backend frontend` and `docker compose up -d --force-recreate backend frontend`. This makes the script **self-healing**: worst case, staging catches up on the next poll (~5 min).
+   - If everything already matches: it exits silently (no-op).
 
 2. Because staging pulls the **same `ghcr.io/irwin0812/geek0thek-*:latest` images** as production (the ones built by GitHub Actions with the prod commit SHA + release name baked in), the staging footer displays exactly the same version tag and commit hash as production.
 
