@@ -632,6 +632,39 @@ The application checks by itself whether a new version is available online:
 
 ---
 
+## 🔄 Automatic staging synchronization (prod → staging)
+
+The staging VM (`172.16.2.75`, `/opt/geek0thek-staging`) is kept **automatically aligned with production** — same commit, same version tag in the footer, same Docker images — without any manual action after a push to `main`.
+
+**How it works:**
+
+1. Every 5 minutes, a cron job on the staging VM runs `scripts/sync-staging.sh`:
+   - It fetches the latest commit of the **production** repository (`Irwin0812/geek0thek`, public — anonymous fetch, no token needed).
+   - If the local commit already matches: it exits silently (no-op).
+   - Otherwise it runs `git reset --hard <prod commit>`, then `docker compose pull backend frontend` and `docker compose up -d --force-recreate backend frontend`.
+
+2. Because staging pulls the **same `ghcr.io/irwin0812/geek0thek-*:latest` images** as production (the ones built by GitHub Actions with the prod commit SHA + release name baked in), the staging footer displays exactly the same version tag and commit hash as production.
+
+**Why a cron poll instead of a push/webhook?** The staging VM is only reachable from the internal network (no inbound SSH/HTTP from the internet, and production cannot reach staging either). A GitHub push event therefore cannot be *pushed* to staging — polling the prod `main` HEAD is the only reliable mechanism. Worst-case delay between a prod push and the staging update: ~5 minutes, fully automatic.
+
+**Data safety (staging local data is never touched):**
+
+- `data/` (PostgreSQL), `uploads/` (covers) and `.env` are **untracked** (`.gitignore`) — `git reset --hard` only modifies tracked files. The script never uses `git clean`.
+- `up -d --force-recreate backend frontend` targets **only** those two services: the `db` container and its `./data` volume stay intact (no data loss).
+- Before each reset, a local backup branch `backup/pre-sync-<date>` points to the previous commit.
+- Every run is logged in `/opt/geek0thek-staging/logs/staging-sync.log`.
+
+**Setup on the staging VM (one-time):**
+
+```bash
+cd /opt/geek0thek-staging
+git remote set-url origin https://github.com/Irwin0812/geek0thek.git
+chmod +x scripts/sync-staging.sh
+(crontab -l 2>/dev/null; echo '*/5 * * * * /opt/geek0thek-staging/scripts/sync-staging.sh >/dev/null 2>&1') | crontab -
+```
+
+---
+
 ## ✉️ E-mail notification configuration (SMTP)
 
 The application can send **automatic e-mail notifications** in the following cases:
