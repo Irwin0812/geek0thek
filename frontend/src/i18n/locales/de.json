@@ -1173,7 +1173,7 @@
     "searchPlaceholder": "Nach Benutzername oder E-Mail suchen…",
     "noResults": "Kein Konto entspricht dieser Suche.",
     "launching": "Impersonierung läuft…",
-    "banner": "Impersonierung aktiv — Sie impersonieren {{login}}",
+    "banner": "Impersonierung aktiv — Sie impersonieren {{name}}",
     "quit": "Impersonierung beenden",
     "quitting": "Beenden…",
     "defaultPasswordBlocked": "Dieser Benutzer kann nicht impersoniert werden, bis er sein Standardkennwort geändert hat."
@@ -1404,7 +1404,11 @@
     "granted": "Zugriff für {{name}} erteilt (eine Benachrichtigungs-E-Mail wurde gesendet).",
     "revoked": "Zugriff für {{name}} entzogen.",
     "error": "Aktion fehlgeschlagen: {{message}}",
-    "openShared": "Sammlung von {{name}} ansehen"
+    "openShared": "Sammlung von {{name}} ansehen",
+    "selectLibrary": "Bibliothek auswählen",
+    "openCollection": "Sammlung ansehen",
+    "librariesCount_one": "{{count}} geteilte Bibliothek",
+    "librariesCount_other": "{{count}} geteilte Bibliotheken"
   },
   "sharedCollection": {
     "title": "Sammlung von {{name}}",

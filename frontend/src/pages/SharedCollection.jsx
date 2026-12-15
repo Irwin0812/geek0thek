@@ -5,8 +5,8 @@
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { api } from '../services/api.js'
 import Avatar from '../components/Avatar.jsx'
@@ -157,9 +157,27 @@ export default function SharedCollection() {
   const { t } = useTranslation()
 
   const [shares, setShares] = useState(null) // { sharedWithMe: [...] } | null (chargement)
-  const [activeTab, setActiveTab] = useState(LIBRARY_SCOPES[0])
+  // Onglet initial : paramètre ?lib=<scope> de l'URL — le menu déroulant de la
+  // page « Bibliothèques partagées » navigue vers /shared/:ownerId?lib=<scope>
+  // pour ouvrir DIRECTEMENT la bibliothèque choisie. Sinon la première
+  // bibliothèque. Le scope est validé plus bas contre les onglets réellement
+  // disponibles (repli automatique sur le premier onglet s'il n'est pas partagé).
+  const [searchParams] = useSearchParams()
+  const libParam = searchParams.get('lib')
+  const initialTab = LIBRARY_SCOPES.includes(libParam) ? libParam : LIBRARY_SCOPES[0]
+  const [activeTab, setActiveTab] = useState(initialTab)
   const [q, setQ] = useState('')
   const [items, setItems] = useState([])
+  // CHARGEMENT PROPRE (correction du flash / écran vide / noir) : `itemsLoading`
+  // est true PENDANT TOUTE la durée du chargement de la bibliothèque active —
+  // initialisé à TRUE au montage pour qu'aucun rendu « collection vide » ne
+  // clignote avant les premiers items, et remis à true immédiatement à chaque
+  // changement d'onglet / d'émetteur (pas d'affichage transitoire des items de
+  // l'ancien onglet pendant le délai anti-rebond). Un SKELETON non destructif
+  // est affiché à la place d'un `return null` : le layout, l'en-tête et la
+  // navigation sont conservés. (La résolution des partages est couverte par
+  // `shares === null`, qui affiche aussi le skeleton.)
+  const [itemsLoading, setItemsLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [detail, setDetail] = useState(null) // { type, item }
   // Lettre active du filtre alphabétique (#, A–Z), null = aucun filtre — un état
@@ -221,7 +239,32 @@ export default function SharedCollection() {
     setOpenGroup(null)
   }
 
-  // Chargement des partages reçus (détermine les onglets + l'émetteur).
+  // Changement d'ÉMETTEUR (navigation entre collections partagées) : on repart
+  // sur l'onglet demandé par l'URL (?lib=) ou le premier, et on vide recherche /
+  // filtres / groupe — sans jamais démonter la page (pas de remontage de route).
+  // `itemsLoading` est remis à true IMMÉDIATEMENT : le skeleton reste affiché
+  // pendant tout le rechargement (aucun flash des items de l'ancienne
+  // bibliothèque ni d'écran vide transitoire).
+  useEffect(() => {
+    setActiveTab(initialTab)
+    setQ('')
+    setLetter(null)
+    setOpenGroup(null)
+    setItems([])
+    setLoadError('')
+    setItemsLoading(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerId])
+
+  // Changement d'ONGLET (bibliothèque) : le skeleton est affiché immédiatement
+  // (pas d'écran vide ni d'affichage transitoire des items de l'ancien onglet
+  // pendant le délai anti-rebond).
+  useEffect(() => {
+    setItemsLoading(true)
+  }, [activeTab])
+
+  // Chargement des partages reçus (détermine les onglets + l'émetteur). Tant que
+  // `shares` est null, le rendu affiche le skeleton (pas d'écran vide).
   useEffect(() => {
     let cancelled = false
     api.libraryShares
@@ -234,16 +277,30 @@ export default function SharedCollection() {
   // Chargement de la collection de l'émetteur (lecture seule) pour l'onglet
   // actif, avec recherche éventuelle. Rechargé à chaque changement d'onglet /
   // de requête (délai anti-rebond). Le backend verrouille le scope via canConsult.
+  // `itemsLoading` est tenu à true UNIQUEMENT pendant les chargements
+  // STRUCTURELS (changement d'onglet / d'émetteur — gérés par les effets
+  // dédiés ci-dessus) : le rendu affiche alors un SKELETON non destructif
+  // (layout conservé) au lieu d'un écran vide / noir transitoire. Pendant une
+  // simple RECHERCHE, les résultats précédents restent affichés (pas de flash
+  // du skeleton à chaque frappe). `loadSeq` écarte les réponses de requêtes
+  // surclassées (frappe rapide / changement d'onglet) : seule la réponse la
+  // plus récente est appliquée.
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
     if (!scopes || tabs.length === 0) return
     const cfg = LIBRARY_CONFIG[activeTab]
     setLoadError('')
+    const seq = ++loadSeq.current
     try {
       const data = await cfg.api(ownerId, q)
+      if (seq !== loadSeq.current) return // requête surclassée : réponse écartée.
       setItems(data[cfg.key] || [])
     } catch (err) {
       // 403 : accès retiré ou jamais accordé pour ce scope -> message propre.
+      if (seq !== loadSeq.current) return
       setLoadError(err.message)
+    } finally {
+      if (seq === loadSeq.current) setItemsLoading(false)
     }
   }, [scopes, tabs, activeTab, ownerId, q])
 
@@ -294,14 +351,22 @@ export default function SharedCollection() {
     // `lib-coll` : ancre CSS du thème « Médiathèque » — harmonise grilles /
     // listes à la charte chaude (même classe que les pages personnelles).
     <div className="lib-coll max-w-7xl mx-auto px-4 py-8 space-y-6">
-      {/* En-tête : émetteur + mention LECTURE SEULE. */}
+      {/* En-tête : émetteur + mention LECTURE SEULE. Pendant le chargement des
+          partages (owner non résolu), un titre « Chargement… » est affiché à la
+          place d'un nom vide — le layout reste stable (pas de flash). */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          {owner && <Avatar user={owner} size={48} />}
+          {owner ? (
+            <Avatar user={owner} size={48} />
+          ) : (
+            <span className="h-12 w-12 shrink-0 animate-pulse rounded-full bg-night-700/60" aria-hidden="true" />
+          )}
           <div>
             {/* cb-page-title : lettrage « case de BD » sous le thème Comic Books. */}
             <h1 className="cb-page-title text-2xl md:text-3xl font-extrabold text-white">
-              {t('sharedCollection.title', { name: owner ? `${owner.firstName} ${owner.lastName}`.trim() : '' })}
+              {owner
+                ? t('sharedCollection.title', { name: `${owner.firstName} ${owner.lastName}`.trim() })
+                : t('common.loading')}
             </h1>
             <p className="mt-0.5 text-sm text-slate-400">{t('sharedCollection.subtitle')}</p>
           </div>
@@ -337,7 +402,7 @@ export default function SharedCollection() {
           subtitle={t('sharedCollection.noAccessSubtitle')}
           action={<Link to="/partages" className="btn-primary">{t('sharedLibraries.title')}</Link>}
         />
-      ) : shares && cfg ? (
+      ) : shares && cfg && !itemsLoading ? (
         <DisplayProvider scope={cfg.displayScope}>
           <SharedLibraryView
             scope={activeTab}
@@ -356,7 +421,13 @@ export default function SharedCollection() {
             setLetter={setLetter}
           />
         </DisplayProvider>
-      ) : null}
+      ) : (
+        // CHARGEMENT (partages non résolus OU bibliothèque en cours de
+        // chargement) : SKELETON NON DESTRUCTIF — le layout, l'en-tête et la
+        // navigation restent affichés ; plus d'écran vide / noir transitoire ni
+        // de remontage destructif de la route.
+        <SharedLibrarySkeleton />
+      )}
 
       {/* Modale de détail EN LECTURE SEULE : aucun bouton « Modifier » (onEdit absent). */}
       {detail && (
@@ -529,6 +600,37 @@ function SharedLibraryView({
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SKELETON DE CHARGEMENT (non destructif) — affiché pendant la résolution des
+   partages OU le chargement de la bibliothèque active. Il CONSERVE le layout,
+   l'en-tête et la navigation (aucun écran vide / noir transitoire, aucun
+   remontage destructif de la route) : une barre d'actions fantôme + une grille
+   de tuiles pulsées qui se fondent dans la charte des pages collections.
+   ═══════════════════════════════════════════════════════════════════════ */
+function SharedLibrarySkeleton() {
+  const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
+  return (
+    <div className="space-y-6" aria-busy="true">
+      {/* Barre d'actions fantôme (compteur / recherche / vue). */}
+      <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
+        <span className="h-6 w-24 animate-pulse rounded-md bg-night-700/50" aria-hidden="true" />
+        <span className="h-9 w-full sm:w-64 animate-pulse rounded-lg bg-night-700/50" aria-hidden="true" />
+        <span className="h-9 w-28 animate-pulse rounded-lg bg-night-700/50" aria-hidden="true" />
+      </div>
+      {/* Grille de tuiles pulsées (même gabarit que les cartes réelles). */}
+      <div className={gridCls}>
+        {Array.from({ length: 10 }).map((_, i) => (
+          <div key={i} className="animate-pulse rounded-xl border border-night-700/50 bg-night-800/40 p-3">
+            <div className="mb-3 aspect-square w-full rounded-lg bg-night-700/50" />
+            <div className="mb-2 h-3.5 w-3/4 rounded bg-night-700/60" />
+            <div className="h-3 w-1/2 rounded bg-night-700/40" />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

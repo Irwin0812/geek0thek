@@ -1173,7 +1173,7 @@
     "searchPlaceholder": "Zoeken op gebruikersnaam of e-mail…",
     "noResults": "Geen account komt overeen met deze zoekopdracht.",
     "launching": "Verbeelden…",
-    "banner": "Impersonatie actief — u verbeeldt {{login}}",
+    "banner": "Impersonatie actief — u verbeeldt {{name}}",
     "quit": "Impersonatie beëindigen",
     "quitting": "Beëindigen…",
     "defaultPasswordBlocked": "Deze gebruiker kan niet worden verbeeld totdat deze de standaardwachtwoord heeft gewijzigd."
@@ -1404,7 +1404,11 @@
     "granted": "Toegang verleend aan {{name}} (er is een e-mail met bericht verzonden).",
     "revoked": "Toegang ingetrokken voor {{name}}.",
     "error": "Actie mislukt: {{message}}",
-    "openShared": "Bekijk de collectie van {{name}}"
+    "openShared": "Bekijk de collectie van {{name}}",
+    "selectLibrary": "Kies een bibliotheek",
+    "openCollection": "Collectie bekijken",
+    "librariesCount_one": "{{count}} gedeelde bibliotheek",
+    "librariesCount_other": "{{count}} gedeelde bibliotheken"
   },
   "sharedCollection": {
     "title": "Collectie van {{name}}",

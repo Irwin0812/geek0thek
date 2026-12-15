@@ -5,7 +5,7 @@
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getAppliedTheme } from '../services/theme.js'
 
 /**
@@ -103,4 +103,108 @@ export function useHoverClose(onClose, delay = 200) {
   }
 
   return { onMouseEnter, onMouseLeave }
+}
+
+/**
+ * Menu déroulant PORTALÉ dans <body> (position: fixed + z-[9999]) : sort le
+ * panneau de TOUS les contextes d'empilement (ex. `backdrop-blur` des `.card`)
+ * ET de tout `overflow` (hidden/clip/auto) des conteneurs parents — il plane
+ * au-dessus du contenu sans être coupé, et son ouverture / sa sélection ne
+ * modifient pas le layout des lignes environnantes.
+ *
+ * La position est recalculée à l'ouverture (useLayoutEffect, avant la peinture)
+ * puis à chaque scroll (capture : aussi les conteneurs imbriqués) / resize pour
+ * rester collée au bouton déclencheur ; repli vers le haut si le bas de l'écran
+ * est trop proche, bornes aux marges du viewport.
+ *
+ * Fermeture : clic extérieur (testé contre DEUX racines — le bouton déclencheur
+ * ET le panneau) ou touche Échap.
+ *
+ * Usage :
+ *   const menu = usePortalMenu()
+ *   <div ref={menu.openKey === id ? menu.triggerRef : null}>
+ *     <button onClick={() => menu.toggle(id)} aria-expanded={menu.openKey === id}>…</button>
+ *     {menu.openKey === id && createPortal(
+ *       <ul ref={menu.panelRef} style={{ top: menu.pos.top, left: menu.pos.left }}
+ *           className="fixed z-[9999] …">…</ul>,
+ *       document.body
+ *     )}
+ *   </div>
+ *
+ * `openKey` identifie la ligne dont le menu est ouvert (au plus un à la fois).
+ */
+export function usePortalMenu(panelWidth = 224) {
+  const [openKey, setOpenKey] = useState(null)
+  // triggerRef : conteneur du bouton de la ligne dont le menu est ouvert —
+  //              ancre de position + racine du test de « clic extérieur ».
+  const triggerRef = useRef(null)
+  // panelRef   : racine du menu PORTALÉ dans <body> (2e racine du test de
+  //              clic extérieur).
+  const panelRef = useRef(null)
+  // Position viewport (px) du menu.
+  const [pos, setPos] = useState({ top: 0, left: 0 })
+
+  /** Recalcule la position à partir du rectangle du bouton : aligné à gauche
+      sous le bouton (équivalent `left-0 mt-1`), replié vers le haut si le bas
+      de l'écran est trop proche, borné aux marges du viewport. */
+  const computePos = () => {
+    const btn = triggerRef.current
+    if (!btn) return
+    const r = btn.getBoundingClientRect()
+    const panel = panelRef.current
+    const w = panel ? panel.offsetWidth : panelWidth
+    const h = panel ? panel.offsetHeight : 0
+    const gap = 4 // équivalent de l'ancien `mt-1`
+    const margin = 12
+    let left = r.left
+    if (left < margin) left = margin
+    const maxLeft = window.innerWidth - w - margin
+    if (left > maxLeft) left = Math.max(margin, maxLeft)
+    let top = r.bottom + gap
+    if (h && top + h > window.innerHeight - margin) {
+      top = Math.max(margin, r.top - h - gap)
+    }
+    setPos({ top, left })
+  }
+
+  // Recalcule dès que le menu est monté dans le DOM (portail), puis suit le
+  // scroll (capture : aussi les conteneurs imbriqués) et le resize.
+  useLayoutEffect(() => {
+    if (!openKey) return
+    computePos()
+    const onReflow = () => computePos()
+    window.addEventListener('scroll', onReflow, true)
+    window.addEventListener('resize', onReflow)
+    return () => {
+      window.removeEventListener('scroll', onReflow, true)
+      window.removeEventListener('resize', onReflow)
+    }
+  }, [openKey])
+
+  // Fermeture au clic extérieur / touche Échap. Le menu étant PORTALÉ dans
+  // <body>, le « clic extérieur » est testé contre DEUX racines : le bouton
+  // déclencheur (triggerRef) ET le menu (panelRef).
+  useEffect(() => {
+    if (!openKey) return
+    const onPointer = (e) => {
+      const inTrigger = triggerRef.current && triggerRef.current.contains(e.target)
+      const inPanel = panelRef.current && panelRef.current.contains(e.target)
+      if (!inTrigger && !inPanel) setOpenKey(null)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpenKey(null)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openKey])
+
+  const open = (key) => setOpenKey(key)
+  const close = () => setOpenKey(null)
+  const toggle = (key) => setOpenKey((k) => (k === key ? null : key))
+
+  return { openKey, open, close, toggle, triggerRef, panelRef, pos }
 }

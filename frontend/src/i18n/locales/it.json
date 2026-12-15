@@ -1173,7 +1173,7 @@
     "searchPlaceholder": "Cerca per nome utente o e-mail…",
     "noResults": "Nessun account corrisponde a questa ricerca.",
     "launching": "Impersonazione in corso…",
-    "banner": "Impersonazione attiva — stai impersonando {{login}}",
+    "banner": "Impersonazione attiva — stai impersonando {{name}}",
     "quit": "Esci dall'impersonazione",
     "quitting": "Uscita…",
     "defaultPasswordBlocked": "Impossibile impersonare questo utente finché non cambia la password predefinita."
@@ -1404,7 +1404,11 @@
     "granted": "Accesso concesso a {{name}} (è stata inviata un'e-mail di notifica).",
     "revoked": "Accesso revocato per {{name}}.",
     "error": "Azione non riuscita: {{message}}",
-    "openShared": "Sfoglia la collezione di {{name}}"
+    "openShared": "Sfoglia la collezione di {{name}}",
+    "selectLibrary": "Scegli una biblioteca",
+    "openCollection": "Sfoglia la collezione",
+    "librariesCount_one": "{{count}} biblioteca condivisa",
+    "librariesCount_other": "{{count}} biblioteche condivise"
   },
   "sharedCollection": {
     "title": "Collezione di {{name}}",

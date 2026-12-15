@@ -1173,7 +1173,7 @@
     "searchPlaceholder": "Buscar por nombre de usuario o correo…",
     "noResults": "Ninguna cuenta coincide con esta búsqueda.",
     "launching": "Suplantando…",
-    "banner": "Suplantación en curso — estás suplantando a {{login}}",
+    "banner": "Suplantación en curso — estás suplantando a {{name}}",
     "quit": "Salir de la suplantación",
     "quitting": "Saliendo…",
     "defaultPasswordBlocked": "No se puede suplantar a este usuario hasta que cambie su contraseña predeterminada."
@@ -1404,7 +1404,11 @@
     "granted": "Acceso concedido a {{name}} (se envió un correo de notificación).",
     "revoked": "Acceso retirado para {{name}}.",
     "error": "Acción no posible: {{message}}",
-    "openShared": "Ver la colección de {{name}}"
+    "openShared": "Ver la colección de {{name}}",
+    "selectLibrary": "Elegir una biblioteca",
+    "openCollection": "Ver la colección",
+    "librariesCount_one": "{{count}} biblioteca compartida",
+    "librariesCount_other": "{{count}} bibliotecas compartidas"
   },
   "sharedCollection": {
     "title": "Colección de {{name}}",

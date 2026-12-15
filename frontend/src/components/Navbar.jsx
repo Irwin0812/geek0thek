@@ -341,10 +341,17 @@ export default function Navbar() {
           au-dessus de la barre, dans le même header sticky (elle reste donc
           visible au défilement). Le bouton « Quitter » appelle
           stopImpersonate() : JWT normal renvoyé par le backend + retour à
-          l'identité de l'admin. */}
+          l'identité de l'admin.
+
+          IDENTITÉ AFFICHÉE : `targetUser` = le profil du compte courant, qui
+          EST celui de la CIBLE impersonatée (le JWT en cours porte sub = id de
+          la cible) : la bannière affiche donc le NOM DE LA CIBLE (ex. « Lenny
+          Beauchamps ») et jamais le nom de l'admin qui a initié l'incarnation
+          (celui-ci ne figure que dans `impersonatedBy`, utilisé comme garde). */}
       {user?.isImpersonating && user.impersonatedBy && (
         <ImpersonationBanner
           impersonatedBy={user.impersonatedBy}
+          targetUser={user}
           onQuit={({ token, user: adminUser }) => stopImpersonate({ token, user: adminUser })}
         />
       )}

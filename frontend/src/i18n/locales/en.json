@@ -1173,7 +1173,7 @@
     "searchPlaceholder": "Search by username or email…",
     "noResults": "No account matches this search.",
     "launching": "Impersonating…",
-    "banner": "Impersonation in progress — you are impersonating {{login}}",
+    "banner": "Impersonation in progress — you are impersonating {{name}}",
     "quit": "Quit impersonation",
     "quitting": "Quitting…",
     "defaultPasswordBlocked": "Cannot impersonate this user until they change their default password."
@@ -1404,7 +1404,11 @@
     "granted": "Access granted to {{name}} (a notification e-mail was sent).",
     "revoked": "Access revoked for {{name}}.",
     "error": "Action failed: {{message}}",
-    "openShared": "Browse {{name}}'s collection"
+    "openShared": "Browse {{name}}'s collection",
+    "selectLibrary": "Choose a library",
+    "openCollection": "Browse the collection",
+    "librariesCount_one": "{{count}} shared library",
+    "librariesCount_other": "{{count}} shared libraries"
   },
   "sharedCollection": {
     "title": "{{name}}'s collection",

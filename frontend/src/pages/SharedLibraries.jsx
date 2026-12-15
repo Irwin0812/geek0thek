@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next'
 import { api } from '../services/api.js'
 import { useAuth } from '../App.jsx'
 import Avatar from '../components/Avatar.jsx'
+import { usePortalMenu } from '../components/hooks.js'
 
 // ------------------------------------------------------------
 // BIBLIOTHÈQUES PARTAGÉES — gestion des autorisations d'accès en
@@ -61,6 +62,14 @@ export default function SharedLibraries() {
   const [openMenuId, setOpenMenuId] = useState(null) // id du membre dont le menu est ouvert
   const [toast, setToast] = useState(null) // { key, params } → traduit via t()
 
+  // Menu déroulant des bibliothèques partagées par un PROPRIÉTAIRE dans la
+  // section « Collections partagées avec moi » : PORTALÉ dans <body> (fixed +
+  // z-[9999]) — même schéma que le menu multi-bibliothèques ci-dessus, pour ne
+  // jamais être coupé par l'overflow du conteneur ni confiné par le contexte
+  // d'empilement de la `.card`. `openKey` = id du propriétaire dont le menu est
+  // ouvert (au plus un à la fois).
+  const receivedMenu = usePortalMenu(256) // w-64 = 16rem
+
   const flash = (key, params = null) => {
     setToast({ key, params })
     setTimeout(() => setToast(null), 3500)
@@ -100,6 +109,29 @@ export default function SharedLibraries() {
   }, [shares])
 
   const checkedFor = (u) => grantedByRecipient.get(u.id) || new Set()
+
+  // Accès REÇUS, regroupés par PROPRIÉTAIRE : une seule ligne par émetteur dans
+  // « Collections partagées avec moi » (plus une ligne dupliquée par
+  // bibliothèque partagée). Chaque entrée porte l'ensemble des scopes réellement
+  // partagés (« all » → les 6) — le menu déroulant de la ligne liste ces
+  // bibliothèques pour choisir laquelle consulter.
+  const receivedByOwner = useMemo(() => {
+    const map = new Map()
+    for (const share of shares.sharedWithMe || []) {
+      const owner = share.user
+      if (!owner || !owner.id) continue
+      if (!map.has(owner.id)) map.set(owner.id, { owner, scopes: new Set() })
+      const entry = map.get(owner.id)
+      if (share.scope === 'all') {
+        LIBRARY_SCOPES.forEach((s) => entry.scopes.add(s))
+      } else if (LIBRARY_SCOPES.includes(share.scope)) {
+        entry.scopes.add(share.scope)
+      }
+    }
+    return [...map.values()].sort((a, b) =>
+      String(a.owner.login || '').localeCompare(String(b.owner.login || ''))
+    )
+  }, [shares])
 
   // Enregistre ATOMIQUEMENT l'ensemble des scopes d'un destinataire via PUT,
   // puis resynchronise l'état réel depuis l'API. `scopes` est le tableau des
@@ -398,26 +430,32 @@ export default function SharedLibraries() {
         )}
       </section>
 
-      {/* --- Collections partagées avec moi (accès reçus) --- */}
+      {/* --- Collections partagées avec moi (accès reçus) ---
+          UNE SEULE LIGNE PAR PROPRIÉTAIRE : les partages reçus sont regroupés
+          par émetteur (plus une ligne dupliquée par bibliothèque partagée). La
+          ligne porte le compte de l'émetteur + un MENU DÉROULANT listant ses
+          bibliothèques réellement partagées (« all » → les 6) pour choisir
+          laquelle consulter ; chaque entrée navigue vers /shared/:ownerId?lib=
+          <scope> (la vue partagée ouvre directement sur cet onglet). */}
       <section className="card p-4">
         <h2 className="font-bold text-white">{t('sharedLibraries.receivedTitle')}</h2>
 
-        {(shares.sharedWithMe || []).length === 0 ? (
+        {receivedByOwner.length === 0 ? (
           <p className="mt-3 text-sm text-slate-500">{t('sharedLibraries.noReceived')}</p>
         ) : (
           <ul className="mt-3 divide-y divide-night-700/50">
-            {(shares.sharedWithMe || []).map((share) => {
-              const owner = share.user || {}
-              // LECTURE SEULE : la carte de l'émetteur ET les badges de scope sont
-              // CLIQUABLES — ils redirigent vers la vue partagée de la collection
-              // de l'émetteur (/shared/:ownerUserId), consultée sous l'identité de
-              // l'utilisateur connecté (jamais celle de l'émetteur).
-              // Une pastille par bibliothèque RÉELLEMENT partagée : « all » → les 6.
-              const scopeTabs = share.scope === 'all' ? LIBRARY_SCOPES : [share.scope]
+            {receivedByOwner.map(({ owner, scopes }) => {
+              // Bibliothèques RÉELLEMENT partagées par cet émetteur, dans l'ordre
+              // canonique d'affichage (onglets / badges).
+              const scopeList = LIBRARY_SCOPES.filter((s) => scopes.has(s))
+              const menuOpen = receivedMenu.openKey === owner.id
               return (
-                <li key={share.id} className="py-2.5">
+                <li key={owner.id} className="py-2.5">
                   <div className="flex items-center gap-3">
-                    {/* Carte de l'émetteur cliquable (avatar + nom). */}
+                    {/* Carte de l'émetteur cliquable (avatar + nom) : accès direct
+                        à sa collection partagée (/shared/:ownerUserId), consultée
+                        sous l'identité de l'utilisateur connecté (jamais celle de
+                        l'émetteur). */}
                     <Link
                       to={`/shared/${owner.id}`}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-1 -mx-2 transition-colors hover:bg-night-700/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70"
@@ -431,19 +469,70 @@ export default function SharedLibraries() {
                         <div className="text-xs text-slate-500">{owner.login}</div>
                       </div>
                     </Link>
-                    {/* Badges de scope cliquables : une pastille par bibliothèque
-                        réellement partagée (disques / BD / livres / films / jeux…). */}
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {scopeTabs.map((scope) => (
-                        <Link
-                          key={scope}
-                          to={`/shared/${owner.id}`}
-                          className="badge bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 transition-colors hover:bg-emerald-500/25 hover:border-emerald-400/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70"
-                          title={t('sharedLibraries.openShared', { name: `${owner.firstName} ${owner.lastName}`.trim() })}
+                    {/* Compteur des bibliothèques partagées par cet émetteur. */}
+                    <span className="hidden sm:inline shrink-0 badge bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      {t('sharedLibraries.librariesCount', { count: scopeList.length })}
+                    </span>
+                    {/* Déclencheur du menu déroulant des bibliothèques partagées.
+                        `ref` posé uniquement sur la ligne dont le menu est ouvert :
+                        ancre du menu PORTALÉ (position) + racine du clic extérieur. */}
+                    <div className="relative inline-block shrink-0" ref={menuOpen ? receivedMenu.triggerRef : null}>
+                      <button
+                        type="button"
+                        aria-haspopup="listbox"
+                        aria-expanded={menuOpen}
+                        aria-label={`${t('sharedLibraries.selectLibrary')} — ${owner.firstName} ${owner.lastName}`}
+                        onClick={() => receivedMenu.toggle(owner.id)}
+                        className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-sm text-emerald-200 transition-colors hover:bg-emerald-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70"
+                      >
+                        <span className="whitespace-nowrap">{t('sharedLibraries.selectLibrary')}</span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                          className={`h-3.5 w-3.5 transition-transform ${menuOpen ? 'rotate-180' : ''}`}>
+                          <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+
+                      {/* Menu des bibliothèques partagées PORTALÉ dans <body> :
+                          `fixed` + `z-[9999]` le sort de tout `overflow` et du
+                          contexte d'empilement de la `.card` — il plane au-dessus
+                          de la liste sans être coupé. Première entrée : accès
+                          direct à la collection partagée (premier onglet) ; puis
+                          une entrée par bibliothèque réellement partagée, qui
+                          ouvre la vue partagée directement sur cet onglet
+                          (?lib=<scope>). */}
+                      {menuOpen && createPortal(
+                        <ul
+                          ref={receivedMenu.panelRef}
+                          role="listbox"
+                          aria-label={`${t('sharedLibraries.selectLibrary')} — ${owner.firstName} ${owner.lastName}`}
+                          style={{ top: receivedMenu.pos.top, left: receivedMenu.pos.left }}
+                          className="fixed z-[9999] w-64 rounded-lg border border-night-500 bg-night-800 py-1 shadow-xl shadow-black/50"
                         >
-                          {t(`sharedLibraries.scope_${scope}`)}
-                        </Link>
-                      ))}
+                          <li role="option">
+                            <Link
+                              to={`/shared/${owner.id}`}
+                              onClick={() => receivedMenu.close()}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-sm font-semibold text-gold-200 hover:bg-night-700/60"
+                            >
+                              {t('sharedLibraries.openCollection')}
+                            </Link>
+                          </li>
+                          <li className="my-1 border-t border-night-600/60" aria-hidden="true" />
+                          {scopeList.map((scope) => (
+                            <li key={scope} role="option">
+                              <Link
+                                to={`/shared/${owner.id}?lib=${scope}`}
+                                onClick={() => receivedMenu.close()}
+                                className="flex w-full items-center gap-2 px-3 py-1.5 text-sm text-slate-200 hover:bg-night-700/60"
+                              >
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+                                {t(`sharedLibraries.scope_${scope}`)}
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>,
+                        document.body
+                      )}
                     </div>
                   </div>
                 </li>
