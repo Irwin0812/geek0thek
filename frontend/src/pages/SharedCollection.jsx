@@ -352,6 +352,8 @@ export default function SharedCollection() {
             onDetail={(item) => openDetail(item, cfg.itemType)}
             counterProps={counterProps}
             hasParentGroups={hasParentGroups}
+            setQ={setQ}
+            setLetter={setLetter}
           />
         </DisplayProvider>
       ) : null}
@@ -376,7 +378,7 @@ export default function SharedCollection() {
    AUCUN bouton d'écriture — lecture seule stricte.
    ═══════════════════════════════════════════════════════════════════════ */
 function SharedLibraryView({
-  scope, items, groups, standalone, q, letter, openGroup, onOpenGroup, onResetLetter, onDetail, counterProps, hasParentGroups,
+  scope, items, groups, standalone, q, letter, openGroup, onOpenGroup, onResetLetter, onDetail, counterProps, hasParentGroups, setQ, setLetter,
 }) {
   const { settings } = useDisplay()
   const { t } = useTranslation()

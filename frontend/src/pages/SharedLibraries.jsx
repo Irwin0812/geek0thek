@@ -5,7 +5,8 @@
  * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, either version 3 of the License.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { api } from '../services/api.js'
@@ -149,6 +150,96 @@ export default function SharedLibraries() {
     applyScopes(target, LIBRARY_SCOPES.filter((s) => next.has(s)))
   }
 
+  /* ------------------------------------------------------------------
+     CORRECTION STRUCTURELLE DU MENU MULTI-BIBLIOTHÈQUES (superposition
+     z-index / overflow). Le menu n'est PLUS un enfant absolu de la cellule
+     du tableau : il est PORTALÉ dans <body> et positionné en `fixed` +
+     `z-[9999]` (même schéma que le panneau ⚙ de ViewToolbar.jsx).
+
+     Pourquoi le simple `absolute z-20` ne suffisait pas :
+       - La section du tableau porte `overflow-x-auto` → tout descendant
+         positionné absolu est CLIPÉ par ce conteneur : les 6 bibliothèques
+         du menu étaient coupées (seules les premières lignes, Disques / BD,
+         restaient visibles) et le menu ne pouvait jamais dépasser la
+         bordure de la carte.
+       - La `.card` porte `backdrop-blur` → contexte d'empilement qui
+         confine le z-index du menu : il passait derrière les lignes du
+         tableau peintes après lui, quel que soit le z-index.
+
+     Le portail + `position: fixed` sort le menu de TOUS les contextes
+     d'empilement ET de tout `overflow` (hidden/clip/auto) des conteneurs
+     parents : il plane au-dessus du tableau sans être coupé, et l'ouverture
+     / la sélection ne modifient plus AUCUNE ligne du tableau (ni le layout,
+     ni l'état de l'interrupteur « Accès en consultation »).
+     ------------------------------------------------------------------ */
+  // triggerRef : conteneur du bouton de la ligne dont le menu est ouvert —
+  //              sert à ancrer le menu ET à détecter le « clic extérieur ».
+  const triggerRef = useRef(null)
+  // panelRef   : racine du menu PORTALÉ dans <body> (2e racine du test de
+  //              clic extérieur).
+  const panelRef = useRef(null)
+  // Position viewport (px) du menu, recalculée à l'ouverture puis au
+  // scroll / resize pour rester collé au bouton déclencheur.
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 })
+
+  /** Recalcule la position du menu à partir du rectangle du bouton : aligné
+      à gauche sous le bouton (équivalent `left-0 mt-1`), replié vers le haut
+      si le bas de l'écran est trop proche, et borné aux marges du viewport. */
+  const computeMenuPos = () => {
+    const btn = triggerRef.current
+    if (!btn) return
+    const r = btn.getBoundingClientRect()
+    const panel = panelRef.current
+    const panelW = panel ? panel.offsetWidth : 224 // w-56 = 14rem
+    const panelH = panel ? panel.offsetHeight : 0
+    const gap = 4 // équivalent de l'ancien `mt-1`
+    const margin = 12
+    let left = r.left
+    if (left < margin) left = margin
+    const maxLeft = window.innerWidth - panelW - margin
+    if (left > maxLeft) left = Math.max(margin, maxLeft)
+    let top = r.bottom + gap
+    if (panelH && top + panelH > window.innerHeight - margin) {
+      top = Math.max(margin, r.top - panelH - gap)
+    }
+    setMenuPos({ top, left })
+  }
+
+  // Recalcule dès que le menu est monté dans le DOM (portail), puis suit le
+  // scroll (capture : aussi les conteneurs imbriqués) et le resize.
+  useLayoutEffect(() => {
+    if (!openMenuId) return
+    computeMenuPos()
+    const onReflow = () => computeMenuPos()
+    window.addEventListener('scroll', onReflow, true)
+    window.addEventListener('resize', onReflow)
+    return () => {
+      window.removeEventListener('scroll', onReflow, true)
+      window.removeEventListener('resize', onReflow)
+    }
+  }, [openMenuId])
+
+  // Fermeture au clic extérieur / touche Échap. Le menu étant PORTALÉ dans
+  // <body>, le « clic extérieur » est testé contre DEUX racines : le bouton
+  // déclencheur (triggerRef) ET le menu (panelRef).
+  useEffect(() => {
+    if (!openMenuId) return
+    const onPointer = (e) => {
+      const inTrigger = triggerRef.current && triggerRef.current.contains(e.target)
+      const inPanel = panelRef.current && panelRef.current.contains(e.target)
+      if (!inTrigger && !inPanel) setOpenMenuId(null)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpenMenuId(null)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openMenuId])
+
   const others = users.filter((u) => u.id !== me.id)
 
   return (
@@ -210,7 +301,9 @@ export default function SharedLibraries() {
                         ment) dès qu'il l'est. Le menu reste ouvert pour cocher
                         plusieurs bibliothèques ; un clic extérieur le referme. */}
                     <td className="px-4 py-3">
-                      <div className="relative inline-block">
+                      {/* `ref` posé uniquement sur la ligne dont le menu est ouvert :
+                          ancre du menu PORTALÉ (position) + racine du clic extérieur. */}
+                      <div className="relative inline-block" ref={menuOpen ? triggerRef : null}>
                         <button
                           type="button"
                           disabled={!granted || busy}
@@ -237,31 +330,36 @@ export default function SharedLibraries() {
                           </svg>
                         </button>
 
-                        {menuOpen && (
-                          <>
-                            {/* Voile transparent : referme le menu au clic extérieur. */}
-                            <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
-                            <ul
-                              role="listbox"
-                              aria-multiselectable="true"
-                              className="absolute left-0 z-20 mt-1 w-56 rounded-lg border border-night-500 bg-night-800 py-1 shadow-xl shadow-black/50"
-                            >
-                              {LIBRARY_SCOPES.map((scope) => (
-                                <li key={scope} role="option" aria-selected={checked.has(scope)}>
-                                  <label className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-slate-200 hover:bg-night-700/60">
-                                    <input
-                                      type="checkbox"
-                                      className="h-4 w-4 accent-emerald-500"
-                                      checked={checked.has(scope)}
-                                      disabled={busy}
-                                      onChange={() => onScopeToggle(u, scope)}
-                                    />
-                                    <span className="flex-1">{t(`sharedLibraries.scope_${scope}`)}</span>
-                                  </label>
-                                </li>
-                              ))}
-                            </ul>
-                          </>
+                        {/* Menu multi-bibliothèques PORTALÉ dans <body> : `fixed` +
+                            `z-[9999]` le sort de l'`overflow-x-auto` de la section du
+                            tableau (qui CLIPAIT les 6 bibliothèques) et du contexte
+                            d'empilement de la `.card` — il plane au-dessus du tableau
+                            sans être coupé, et son ouverture / sa sélection ne modifient
+                            plus le layout des lignes ni l'interrupteur d'accès. */}
+                        {menuOpen && createPortal(
+                          <ul
+                            ref={panelRef}
+                            role="listbox"
+                            aria-multiselectable="true"
+                            style={{ top: menuPos.top, left: menuPos.left }}
+                            className="fixed z-[9999] w-56 rounded-lg border border-night-500 bg-night-800 py-1 shadow-xl shadow-black/50"
+                          >
+                            {LIBRARY_SCOPES.map((scope) => (
+                              <li key={scope} role="option" aria-selected={checked.has(scope)}>
+                                <label className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-slate-200 hover:bg-night-700/60">
+                                  <input
+                                    type="checkbox"
+                                    className="h-4 w-4 accent-emerald-500"
+                                    checked={checked.has(scope)}
+                                    disabled={busy}
+                                    onChange={() => onScopeToggle(u, scope)}
+                                  />
+                                  <span className="flex-1">{t(`sharedLibraries.scope_${scope}`)}</span>
+                                </label>
+                              </li>
+                            ))}
+                          </ul>,
+                          document.body
                         )}
                       </div>
                     </td>
