@@ -554,6 +554,23 @@ const MIGRATIONS = [
       'CREATE INDEX IF NOT EXISTS idx_library_shares_granted_to ON library_shares(granted_to_id);',
     ],
   },
+  // PARTAGE GRANULAIRE MULTI-BIBLIOTHÈQUES — élargissement de la contrainte
+  // CHECK `library_shares_scope_check` : le vocabulaire des scopes passe de
+  // { vinyls, comics, all } aux 6 bibliothèques de l'application + « all » :
+  //   vinyls (Disques) · comics (BD) · books (Livres / Magazines) ·
+  //   movies (Films / Séries) · games (Jeux vidéo) · tabletop (JDR / Plateau)
+  //   all (toutes les bibliothèques — rétroc. partages existants).
+  // Idempotent : DROP CONSTRAINT IF EXISTS + ADD CONSTRAINT. Les lignes
+  // existantes (vinyls / comics / all) restent valides ; aucune donnée n'est
+  // modifiée. Déclaré APRÈS « library-shares.table » (dépend de la table).
+  {
+    name: 'library-shares.scope-all-libraries',
+    statements: [
+      `ALTER TABLE library_shares DROP CONSTRAINT IF EXISTS library_shares_scope_check;`,
+      `ALTER TABLE library_shares ADD CONSTRAINT library_shares_scope_check
+         CHECK (scope IN ('vinyls', 'comics', 'books', 'movies', 'games', 'tabletop', 'all'));`,
+    ],
+  },
   // AUTHENTIFICATION À DEUX FACTEURS (Google Authenticator / TOTP) — colonnes
   // users.totp_secret et users.totp_enabled. La clé secrète (Base32) n'est
   // stockée QUE lorsque l'utilisateur démarre la configuration de la 2FA ; le

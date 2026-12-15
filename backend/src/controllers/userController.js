@@ -915,8 +915,19 @@ async function listAllUsers(req, res, next) {
 //   collections (cf. canConsult de middlewares/auth.js).
 // ------------------------------------------------------------
 
-const SHARE_SCOPES = ['vinyls', 'comics', 'all'];
-const SCOPE_LABELS = { vinyls: 'disques', comics: 'BD', all: 'disques et BD' };
+// Vocabulaire des scopes de partage — les 6 bibliothèques de l'application +
+// « all » (toutes les bibliothèques, rétroc. partages existants). Ordre canonique
+// d'affichage (onglets / badges) : vinyls, comics, books, movies, games, tabletop.
+const SHARE_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop', 'all'];
+const SCOPE_LABELS = {
+  vinyls: 'disques',
+  comics: 'BD',
+  books: 'livres / magazines',
+  movies: 'films / séries',
+  games: 'jeux vidéo',
+  tabletop: 'JDR / jeux de société',
+  all: 'toutes les bibliothèques',
+};
 
 /** Construit le DTO d'un partage à partir d'une ligne jointe (ls.* + u.*). */
 function shareDto(row) {
@@ -1047,6 +1058,105 @@ async function createLibraryShare(req, res, next) {
         },
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PUT /api/users/library-shares/:recipientId — définition ATOMIQUE des scopes
+ * d'accès d'un DESTINATAIRE (partage granulaire multi-bibliothèques).
+ * Body : { scopes: string[], [ownerId] }
+ *   - scopes  : liste de scopes à ACCORDER (les 6 bibliothèques, sans « all ») ;
+ *               [] = révocation totale. Chaque valeur est validée contre
+ *               SHARE_SCOPES (400 sinon).
+ *   - ownerId : propriétaire de la collection (admin uniquement ; défaut = soi).
+ * Réconciliation idempotente des lignes (owner, destinataire) :
+ *   - si l'ensemble cible contient « all » → une seule ligne « all » +
+ *     suppression des lignes de scopes spécifiques ;
+ *   - sinon → une ligne par scope présent + suppression de toute ligne « all »
+ *     et des scopes spécifiques absents.
+ * E-mail n°2 UNIQUE : déclenché uniquement lors d'une transition
+ * « aucun accès → accès accordé », avec un libellé combiné (ex. « disques,
+ * jeux vidéo » ; « toutes les bibliothèques » si l'ensemble complet). Pas
+ * d'e-mail sur simple ajustement de scopes ni sur révocation.
+ */
+async function setLibraryShares(req, res, next) {
+  try {
+    const recipientId = Number(req.params.recipientId);
+    if (!recipientId || Number.isNaN(recipientId)) {
+      return res.status(400).json({ error: 'Champ requis : destinataire (id utilisateur).' });
+    }
+    const rawScopes = Array.isArray(req.body && req.body.scopes) ? req.body.scopes : [];
+    // Normalisation : minuscules, trim, valeurs valides, dédupliquées.
+    const target = [...new Set(rawScopes.map((s) => String(s).trim().toLowerCase()))];
+    for (const s of target) {
+      if (!SHARE_SCOPES.includes(s)) {
+        return res.status(400).json({ error: `Scope invalide : « ${s} » (attendu : ${SHARE_SCOPES.join(', ')}).` });
+      }
+    }
+
+    // Le propriétaire de la collection : par défaut le compte courant ; un
+    // ADMIN peut cibler la collection d'un autre utilisateur.
+    const ownerId = req.user.role === 'admin' && req.body.ownerId
+      ? Number(req.body.ownerId)
+      : req.user.id;
+    if (ownerId === recipientId) {
+      return res.status(400).json({ error: 'Impossible de partager une collection avec soi-même.' });
+    }
+    if (req.user.role !== 'admin' && ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Vous ne pouvez partager que votre propre collection.' });
+    }
+
+    const { rows: ownerRows } = await query('SELECT * FROM users WHERE id = $1', [ownerId]);
+    const owner = ownerRows[0];
+    if (!owner) return res.status(404).json({ error: 'Propriétaire de la collection introuvable.' });
+    const { rows: recipientRows } = await query('SELECT * FROM users WHERE id = $1', [recipientId]);
+    const recipient = recipientRows[0];
+    if (!recipient) return res.status(404).json({ error: 'Utilisateur destinataire introuvable.' });
+
+    // État AVANT : détermine s'il y a transition « aucun → accordé » (e-mail).
+    const { rows: before } = await query(
+      'SELECT scope FROM library_shares WHERE owner_id = $1 AND granted_to_id = $2',
+      [ownerId, recipientId]
+    );
+    const hadAccess = before.length > 0;
+
+    // Réconciliation : on supprime TOUTES les lignes du couple (owner, destinataire)
+    // puis on réinsère l'ensemble cible (idempotent, sans doublon).
+    await query('DELETE FROM library_shares WHERE owner_id = $1 AND granted_to_id = $2', [ownerId, recipientId]);
+    const finalScopes = target.includes('all') ? ['all'] : target;
+    for (const scope of finalScopes) {
+      await query(
+        `INSERT INTO library_shares (owner_id, granted_to_id, scope, created_by)
+         VALUES ($1, $2, $3, $4)`,
+        [ownerId, recipientId, scope, req.user.id]
+      );
+    }
+
+    // E-mail n°2 UNIQUE — uniquement à la transition « aucun → accordé ».
+    if (!hadAccess && finalScopes.length > 0) {
+      const label =
+        finalScopes.length === 1 && finalScopes[0] === 'all'
+          ? SCOPE_LABELS.all
+          : finalScopes.map((s) => SCOPE_LABELS[s]).join(', ');
+      emailService.notifyLibraryShared({
+        to: recipient.email,
+        recipientName: recipient.first_name,
+        ownerName: `${owner.first_name} ${owner.last_name}`.trim(),
+        ownerId: owner.id,
+        scope: label,
+      }).catch(() => {});
+    }
+
+    // Renvoie la liste à jour des partages de ce destinataire (DTO shareDto).
+    const { rows: after } = await query(
+      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email
+       FROM library_shares ls JOIN users u ON u.id = ls.granted_to_id
+       WHERE ls.owner_id = $1 AND ls.granted_to_id = $2 ORDER BY ls.created_at DESC`,
+      [ownerId, recipientId]
+    );
+    return res.json({ shares: after.map(shareDto) });
   } catch (err) {
     return next(err);
   }
@@ -1223,6 +1333,7 @@ module.exports = {
   deleteUser,
   listLibraryShares,
   createLibraryShare,
+  setLibraryShares,
   deleteLibraryShare,
   setupTotp,
   enableTotp,

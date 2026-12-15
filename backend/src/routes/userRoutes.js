@@ -19,6 +19,7 @@ const {
   deleteUser,
   listLibraryShares,
   createLibraryShare,
+  setLibraryShares,
   deleteLibraryShare,
   setupTotp,
   enableTotp,
@@ -62,6 +63,10 @@ router.put('/me', uploadAvatar.single('avatar'), updateMe);
 // ------------------------------------------------------------
 router.get('/library-shares', listLibraryShares);
 router.post('/library-shares', createLibraryShare);
+// Définition ATOMIQUE des scopes d'un destinataire (partage granulaire
+// multi-bibliothèques) : body { scopes: string[], [ownerId] }. Déclaré AVANT
+// toute route paramétrée /:id.
+router.put('/library-shares/:recipientId', setLibraryShares);
 router.delete('/library-shares/:id', deleteLibraryShare);
 
 // ------------------------------------------------------------

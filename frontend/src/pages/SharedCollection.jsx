@@ -12,6 +12,10 @@ import { api } from '../services/api.js'
 import Avatar from '../components/Avatar.jsx'
 import VinylCard, { EmptyState } from '../components/VinylCard.jsx'
 import ComicCard from '../components/ComicCard.jsx'
+import BookCard from '../components/BookCard.jsx'
+import MovieCard from '../components/MovieCard.jsx'
+import GameCard from '../components/GameCard.jsx'
+import TabletopCard from '../components/TabletopCard.jsx'
 import GroupCard from '../components/GroupCard.jsx'
 import ItemDetailModal from '../components/ItemDetailModal.jsx'
 import ItemList from '../components/ItemList.jsx'
@@ -20,8 +24,14 @@ import ViewToolbar from '../components/ViewToolbar.jsx'
 import CollectionSearch from '../components/CollectionSearch.jsx'
 import CollectionCounter from '../components/CollectionCounter.jsx'
 import AlphabetFilterBar, { letterOf } from '../components/AlphabetFilterBar.jsx'
-import { groupVinylsByArtist } from '../components/collection.js'
-import { groupComicsBySeries } from '../components/collection.js'
+import {
+  groupVinylsByArtist,
+  groupComicsBySeries,
+  groupMoviesByParent,
+  groupBooksByParent,
+  groupGamesByParent,
+  groupTabletopsByParent,
+} from '../components/collection.js'
 import { useDisplay, DisplayProvider, DISPLAY_SCOPES } from '../services/display.jsx'
 
 /**
@@ -29,12 +39,17 @@ import { useDisplay, DisplayProvider, DISPLAY_SCOPES } from '../services/display
  * utilisateur, cible du lien envoyé par e-mail lors d'un partage de
  * bibliothèque (chemin /shared/:ownerUserId).
  *
+ * PARTAGE GRANULAIRE MULTI-BIBLIOTHÈQUES : les onglets affichés correspondent
+ * EXACTEMENT aux bibliothèques réellement partagées avec le compte courant
+ * (cf. GET /api/users/library-shares -> sharedWithMe) : Disques, BD, Livres /
+ * Magazines, Films / Séries, Jeux vidéo, JDR / Jeux de société. Un partage en
+ * scope « all » ouvre les 6 onglets ; sinon uniquement les scopes spécifiques.
+ *
  * CHARTE VISUELLE : adopte rigoureusement la même structure que les pages
- * « Mes Disques » / « Mes BD » :
- *  - Compteur à gauche de la barre de recherche (« X artistes — Y disques »)
- *  - Basculement Grille / Liste (ViewToolbar, mêmes préférences localStorage)
- *  - Classement hiérarchique : Artistes → Albums (disques), Séries → Tomes (BD)
- *  - Tuiles GroupCard niveau 1, cartes individuelles niveau 2
+ * personnelles (« Mes Disques », « Mes BD », …) : compteur à gauche de la barre
+ * de recherche, bascule Grille / Liste (ViewToolbar), hiérarchisation propre à
+ * chaque bibliothèque (Artistes→Albums, Séries→Tomes, Dossiers parents→éléments),
+ * tuiles GroupCard niveau 1 et cartes individuelles niveau 2.
  *
  * SÉCURITÉ / ISOLATION DES SESSIONS :
  *  - Le destinataire accède à cette vue sous SA PROPRE identité (celle de sa
@@ -42,34 +57,120 @@ import { useDisplay, DisplayProvider, DISPLAY_SCOPES } from '../services/display
  *  - Si le visiteur n'est PAS connecté, la route est protégée (ProtectedRoute).
  *  - LECTURE SEULE STRICTE : aucun bouton de création / modification /
  *    suppression / import n'est affiché. Le backend verrouille par ailleurs
- *    toutes les routes d'écriture (POST/PUT/PATCH/DELETE) pour tout utilisateur
- *    qui n'est pas le propriétaire légitime.
- *
- * Les onglets affichés (Disques / BD) dépendent du SCOPE du partage accordé à
- * ce compte (cf. GET /api/users/library-shares -> sharedWithMe).
+ *    toutes les routes d'écriture pour tout utilisateur qui n'est pas le
+ *    propriétaire légitime, ET chaque bibliothèque via canConsult sur
+ *    GET /<module>/user/:userId (403 si le scope n'est pas accordé).
  */
+
+// Les 6 bibliothèques, dans l'ordre canonique d'affichage des onglets. Chaque
+// clé correspond au scope backend (cf. SHARE_SCOPES de userController.js) et à
+// la clé i18n `sharedLibraries.scope_<clé>`.
+const LIBRARY_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop']
+
+// Configuration par bibliothèque : méthode API (lecture seule par utilisateur),
+// fonction de regroupement, type d'élément (modale / listes), composant de carte,
+// scope d'affichage (préférences grille/liste) et libellés i18n spécifiques.
+const LIBRARY_CONFIG = {
+  vinyls: {
+    api: (id, q) => api.vinyls.byUser(id, q),
+    key: 'vinyls',
+    group: (items) => ({ groups: groupVinylsByArtist(items), standalone: [] }),
+    itemType: 'vinyl',
+    Card: VinylCard,
+    cardProp: 'vinyl',
+    displayScope: DISPLAY_SCOPES.disks,
+    counterType: 'disks',
+    emptyTitle: 'collection.emptyVinylTitle',
+    noMatch: 'collection.noVinylMatch',
+    backLabel: 'collection.allArtists',
+  },
+  comics: {
+    api: (id, q) => api.comics.byUser(id, q),
+    key: 'comics',
+    group: (items) => ({ groups: groupComicsBySeries(items), standalone: [] }),
+    itemType: 'comic',
+    Card: ComicCard,
+    cardProp: 'comic',
+    displayScope: DISPLAY_SCOPES.comics,
+    counterType: 'comics',
+    emptyTitle: 'collection.emptyComicTitle',
+    noMatch: 'collection.noComicMatch',
+    backLabel: 'collection.allSeries',
+  },
+  books: {
+    api: (id, q) => api.books.byUser(id, q),
+    key: 'books',
+    group: groupBooksByParent,
+    itemType: 'book',
+    Card: BookCard,
+    cardProp: 'book',
+    displayScope: DISPLAY_SCOPES.books,
+    counterType: 'books',
+    emptyTitle: 'collection.emptyBookTitle',
+    noMatch: 'collection.noBookMatch',
+    backLabel: 'collection.allParents',
+  },
+  movies: {
+    api: (id, q) => api.movies.byUser(id, q),
+    key: 'movies',
+    group: groupMoviesByParent,
+    itemType: 'movie',
+    Card: MovieCard,
+    cardProp: 'movie',
+    displayScope: DISPLAY_SCOPES.movies,
+    counterType: 'movies',
+    emptyTitle: 'collection.emptyMovieTitle',
+    noMatch: 'collection.noMovieMatch',
+    backLabel: 'collection.allParents',
+  },
+  games: {
+    api: (id, q) => api.games.byUser(id, q),
+    key: 'games',
+    group: groupGamesByParent,
+    itemType: 'game',
+    Card: GameCard,
+    cardProp: 'game',
+    displayScope: DISPLAY_SCOPES.games,
+    counterType: 'games',
+    emptyTitle: 'collection.emptyGameTitle',
+    noMatch: 'collection.noGameMatch',
+    backLabel: 'collection.allParents',
+  },
+  tabletop: {
+    api: (id, q) => api.tabletop.byUser(id, q),
+    key: 'tabletops',
+    group: groupTabletopsByParent,
+    itemType: 'tabletop',
+    Card: TabletopCard,
+    cardProp: 'item',
+    displayScope: DISPLAY_SCOPES.tabletop,
+    counterType: 'tabletop',
+    emptyTitle: 'collection.emptyTabletopTitle',
+    noMatch: 'collection.noTabletopMatch',
+    backLabel: 'collection.allParents',
+  },
+}
+
 export default function SharedCollection() {
   const { ownerUserId } = useParams()
   const ownerId = Number(ownerUserId)
   const { t } = useTranslation()
 
   const [shares, setShares] = useState(null) // { sharedWithMe: [...] } | null (chargement)
-  const [activeTab, setActiveTab] = useState('vinyls')
+  const [activeTab, setActiveTab] = useState(LIBRARY_SCOPES[0])
   const [q, setQ] = useState('')
-  const [vinyls, setVinyls] = useState([])
-  const [comics, setComics] = useState([])
+  const [items, setItems] = useState([])
   const [loadError, setLoadError] = useState('')
-  const [detail, setDetail] = useState(null) // { type: 'vinyl'|'comic', item }
+  const [detail, setDetail] = useState(null) // { type, item }
   // Lettre active du filtre alphabétique (#, A–Z), null = aucun filtre — un état
-  // PAR ONGLET (disques / BD), comme sur les pages personnelles.
-  const [vinylLetter, setVinylLetter] = useState(null)
-  const [comicLetter, setComicLetter] = useState(null)
+  // PAR ONGLET (bibliothèque), comme sur les pages personnelles.
+  const [letter, setLetter] = useState(null)
   // Clé du groupe ouvert au niveau 2 (null = vue racine) — un état PAR ONGLET.
-  const [openVinylGroup, setOpenVinylGroup] = useState(null)
-  const [openComicGroup, setOpenComicGroup] = useState(null)
+  const [openGroup, setOpenGroup] = useState(null)
 
   // Scopes accordés à CE compte pour la collection de cet émetteur :
-  // « vinyls » / « comics » / « all ». Déterminent les onglets disponibles.
+  // « all » → les 6 bibliothèques ; sinon les scopes spécifiques. Déterminent
+  // les onglets disponibles (EXACTEMENT les bibliothèques partagées).
   const scopes = useMemo(() => {
     if (!shares) return null
     const mine = (shares.sharedWithMe || []).filter(
@@ -78,9 +179,8 @@ export default function SharedCollection() {
     const set = new Set()
     for (const share of mine) {
       if (share.scope === 'all') {
-        set.add('vinyls')
-        set.add('comics')
-      } else if (share.scope === 'vinyls' || share.scope === 'comics') {
+        LIBRARY_SCOPES.forEach((s) => set.add(s))
+      } else if (LIBRARY_SCOPES.includes(share.scope)) {
         set.add(share.scope)
       }
     }
@@ -95,13 +195,14 @@ export default function SharedCollection() {
     return mine ? mine.user : null
   }, [shares, ownerId])
 
-  // Onglets disponibles (ordre : disques puis BD).
+  // Onglets disponibles (ordre canonique) : uniquement les scopes effectivement
+  // partagés avec ce compte pour cet émetteur.
   const tabs = useMemo(() => {
     if (!scopes) return []
-    const list = []
-    if (scopes.has('vinyls')) list.push({ key: 'vinyls', label: t('sharedLibraries.scope_vinyls') })
-    if (scopes.has('comics')) list.push({ key: 'comics', label: t('sharedLibraries.scope_comics') })
-    return list
+    return LIBRARY_SCOPES.filter((s) => scopes.has(s)).map((key) => ({
+      key,
+      label: t(`sharedLibraries.scope_${key}`),
+    }))
   }, [scopes, t])
 
   // Onglet actif : si l'onglet courant n'est plus disponible (scope retiré),
@@ -110,6 +211,15 @@ export default function SharedCollection() {
     if (tabs.length === 0) return
     if (!tabs.some((tab) => tab.key === activeTab)) setActiveTab(tabs[0].key)
   }, [tabs, activeTab])
+
+  // Changement d'onglet : on repart sur une recherche / un filtre vides.
+  const switchTab = (key) => {
+    if (key === activeTab) return
+    setActiveTab(key)
+    setQ('')
+    setLetter(null)
+    setOpenGroup(null)
+  }
 
   // Chargement des partages reçus (détermine les onglets + l'émetteur).
   useEffect(() => {
@@ -123,18 +233,14 @@ export default function SharedCollection() {
 
   // Chargement de la collection de l'émetteur (lecture seule) pour l'onglet
   // actif, avec recherche éventuelle. Rechargé à chaque changement d'onglet /
-  // de requête (délai anti-rebond).
+  // de requête (délai anti-rebond). Le backend verrouille le scope via canConsult.
   const load = useCallback(async () => {
     if (!scopes || tabs.length === 0) return
+    const cfg = LIBRARY_CONFIG[activeTab]
     setLoadError('')
     try {
-      if (activeTab === 'vinyls') {
-        const { vinyls: data } = await api.vinyls.byUser(ownerId, q)
-        setVinyls(data || [])
-      } else if (activeTab === 'comics') {
-        const { comics: data } = await api.comics.byUser(ownerId, q)
-        setComics(data || [])
-      }
+      const data = await cfg.api(ownerId, q)
+      setItems(data[cfg.key] || [])
     } catch (err) {
       // 403 : accès retiré ou jamais accordé pour ce scope -> message propre.
       setLoadError(err.message)
@@ -146,31 +252,43 @@ export default function SharedCollection() {
     return () => clearTimeout(timer)
   }, [load])
 
-  // Changement d'onglet : on repart sur une recherche vide.
-  const switchTab = (key) => {
-    if (key === activeTab) return
-    setActiveTab(key)
-    setQ('')
-  }
-
   const openDetail = useCallback((item, type) => setDetail({ type, item }), [])
 
-  // Compteur de collection (calculé ici pour la barre d'actions).
-  const vinylGroups = useMemo(() => groupVinylsByArtist(vinyls), [vinyls])
-  const comicGroups = useMemo(() => groupComicsBySeries(comics), [comics])
+  // Regroupement de la bibliothèque active (hiérarchie propre à chaque type).
+  const cfg = LIBRARY_CONFIG[activeTab]
+  const { groups, standalone } = useMemo(
+    () => (cfg ? cfg.group(items) : { groups: [], standalone: [] }),
+    [items, cfg]
+  )
 
-  // Filtre alphabétique (#, A–Z) : groupes dont la lettre du nom correspond à
-  // `letter` — accents normalisés (« Étrangers » → E, « À la page » → A).
-  // null = tous les groupes. Un état PAR ONGLET (disques / BD), comme sur les
-  // pages personnelles Collection / ComicCollection.
-  const filteredVinylGroups = useMemo(
-    () => (vinylLetter ? vinylGroups.filter((g) => letterOf(g.name) === vinylLetter) : vinylGroups),
-    [vinylGroups, vinylLetter]
+  // Filtre alphabétique (#, A–Z) : groupes + éléments autonomes dont la lettre
+  // du nom correspond à `letter` — accents normalisés. null = tous.
+  const filteredGroups = useMemo(
+    () => (letter ? groups.filter((g) => letterOf(g.name) === letter) : groups),
+    [groups, letter]
   )
-  const filteredComicGroups = useMemo(
-    () => (comicLetter ? comicGroups.filter((g) => letterOf(g.name) === comicLetter) : comicGroups),
-    [comicGroups, comicLetter]
+  const filteredStandalone = useMemo(
+    () => (letter ? standalone.filter((i) => letterOf(i.title) === letter) : standalone),
+    [standalone, letter]
   )
+
+  // Compteur de collection (décompte par sous-type pour les bibliothèques mixtes).
+  const counterProps = useMemo(() => {
+    if (!cfg) return {}
+    if (cfg.counterType === 'disks') return { groups: filteredGroups.length, items: items.length }
+    if (cfg.counterType === 'comics') return { groups: filteredGroups.length, items: items.length }
+    if (cfg.counterType === 'games') return { items: items.length }
+    if (cfg.counterType === 'books') {
+      return { counts: { books: items.filter((i) => i.entryType !== 'magazine').length, magazines: items.filter((i) => i.entryType === 'magazine').length } }
+    }
+    if (cfg.counterType === 'movies') {
+      return { counts: { films: items.filter((i) => i.entryType !== 'series').length, series: items.filter((i) => i.entryType === 'series').length } }
+    }
+    // tabletop
+    return { counts: { rpgs: items.filter((i) => i.entryType === 'rpg').length, boardgames: items.filter((i) => i.entryType !== 'rpg').length } }
+  }, [cfg, items, filteredGroups])
+
+  const hasParentGroups = groups.some((g) => Array.isArray(g.items) && g.items.length > 0)
 
   return (
     // `lib-coll` : ancre CSS du thème « Médiathèque » — harmonise grilles /
@@ -194,7 +312,7 @@ export default function SharedCollection() {
         </span>
       </header>
 
-      {/* Onglets (Disques / BD) : uniquement les scopes effectivement partagés. */}
+      {/* Onglets : uniquement les bibliothèques effectivement partagées. */}
       {shares && tabs.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {tabs.map((tab) => (
@@ -219,77 +337,24 @@ export default function SharedCollection() {
           subtitle={t('sharedCollection.noAccessSubtitle')}
           action={<Link to="/partages" className="btn-primary">{t('sharedLibraries.title')}</Link>}
         />
-      ) : shares && (activeTab === 'vinyls' ? vinyls.length === 0 : comics.length === 0) ? (
-        <EmptyState
-          title={q ? t('collection.noResults') : t('sharedCollection.emptyTitle')}
-          subtitle={q
-            ? t(activeTab === 'vinyls' ? 'collection.noVinylMatch' : 'collection.noComicMatch', { q })
-            : t('sharedCollection.emptySubtitle')}
-          action={q ? <button className="btn-ghost" onClick={() => setQ('')}>{t('collection.resetSearch')}</button> : null}
-        />
-      ) : activeTab === 'vinyls' ? (
-        // ------- Onglet DISQUES : scope d'affichage dédié « disks ».
-        // Le DisplayProvider englobe la barre d'actions ET le contenu pour que
-        // ViewToolbar et la vue partagent le MÊME état (grille/liste). -------
-        <DisplayProvider scope={DISPLAY_SCOPES.disks}>
-          <div className="space-y-6">
-            {/* Barre d'actions : compteur → recherche → vue. AUCUN bouton « Ajouter ». */}
-            <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
-              <CollectionCounter type="disks" groups={filteredVinylGroups.length} items={vinyls.length} />
-              <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-              {/* « Vignettes » : activable uniquement si au moins un dossier parent
-                  / regroupement NON VIDE (artiste avec ≥ 1 disque). */}
-              <ViewToolbar hasParentGroups={vinylGroups.some((g) => Array.isArray(g.items) && g.items.length > 0)} />
-            </div>
-            {/* Barre de filtre alphabétique (#, A–Z) : intégrée directement sous le
-                bloc recherche / sélection Grille-Liste. Visible UNIQUEMENT sur la vue
-                racine « Tous les artistes » — masquée dès qu'une recherche est en
-                cours ou qu'un artiste est ouvert (niveau 2). */}
-            {!q && !openVinylGroup && (
-              <AlphabetFilterBar labels={vinylGroups.map((g) => g.name)} value={vinylLetter} onChange={setVinylLetter} />
-            )}
-            <SharedVinylsView
-              vinyls={vinyls}
-              q={q}
-              letter={vinylLetter}
-              openGroup={openVinylGroup}
-              onOpenGroup={setOpenVinylGroup}
-              onResetLetter={() => setVinylLetter(null)}
-              onDetail={(v) => openDetail(v, 'vinyl')}
-            />
-          </div>
+      ) : shares && cfg ? (
+        <DisplayProvider scope={cfg.displayScope}>
+          <SharedLibraryView
+            scope={activeTab}
+            items={items}
+            groups={filteredGroups}
+            standalone={filteredStandalone}
+            q={q}
+            letter={letter}
+            openGroup={openGroup}
+            onOpenGroup={setOpenGroup}
+            onResetLetter={() => setLetter(null)}
+            onDetail={(item) => openDetail(item, cfg.itemType)}
+            counterProps={counterProps}
+            hasParentGroups={hasParentGroups}
+          />
         </DisplayProvider>
-      ) : (
-        // ------- Onglet BD : scope d'affichage dédié « comics ». -------
-        <DisplayProvider scope={DISPLAY_SCOPES.comics}>
-          <div className="space-y-6">
-            {/* Barre d'actions : compteur → recherche → vue. AUCUN bouton « Ajouter ». */}
-            <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
-              <CollectionCounter type="comics" groups={filteredComicGroups.length} items={comics.length} />
-              <CollectionSearch value={q} onChange={(e) => setQ(e.target.value)} />
-              {/* « Vignettes » : activable uniquement si au moins un dossier parent
-                  / regroupement NON VIDE (série avec ≥ 1 tome). */}
-              <ViewToolbar hasParentGroups={comicGroups.some((g) => Array.isArray(g.items) && g.items.length > 0)} />
-            </div>
-            {/* Barre de filtre alphabétique (#, A–Z) : intégrée directement sous le
-                bloc recherche / sélection Grille-Liste. Visible UNIQUEMENT sur la vue
-                racine « Toutes les séries » — masquée dès qu'une recherche est en
-                cours ou qu'une série est ouverte (niveau 2). */}
-            {!q && !openComicGroup && (
-              <AlphabetFilterBar labels={comicGroups.map((g) => g.name)} value={comicLetter} onChange={setComicLetter} />
-            )}
-            <SharedComicsView
-              comics={comics}
-              q={q}
-              letter={comicLetter}
-              openGroup={openComicGroup}
-              onOpenGroup={setOpenComicGroup}
-              onResetLetter={() => setComicLetter(null)}
-              onDetail={(c) => openDetail(c, 'comic')}
-            />
-          </div>
-        </DisplayProvider>
-      )}
+      ) : null}
 
       {/* Modale de détail EN LECTURE SEULE : aucun bouton « Modifier » (onEdit absent). */}
       {detail && (
@@ -304,25 +369,20 @@ export default function SharedCollection() {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
-   VUE DISQUES PARTAGÉS — hiérarchie Artistes → Albums (lecture seule)
+   VUE GÉNÉRIQUE D'UNE BIBLIOTHÈQUE PARTAGÉE (lecture seule)
+   - Recherche en cours : liste à plat de tous les résultats.
+   - Niveau 2 : éléments du groupe (artiste / série / dossier) ouvert.
+   - Niveau 1 : tuiles GroupCard par groupe + éléments autonomes à plat.
+   AUCUN bouton d'écriture — lecture seule stricte.
    ═══════════════════════════════════════════════════════════════════════ */
-function SharedVinylsView({ vinyls, q, letter, openGroup, onOpenGroup, onResetLetter, onDetail }) {
+function SharedLibraryView({
+  scope, items, groups, standalone, q, letter, openGroup, onOpenGroup, onResetLetter, onDetail, counterProps, hasParentGroups,
+}) {
   const { settings } = useDisplay()
   const { t } = useTranslation()
+  const cfg = LIBRARY_CONFIG[scope]
+  const { Card, cardProp, itemType } = cfg
 
-  const groups = useMemo(() => groupVinylsByArtist(vinyls), [vinyls])
-  // Filtre alphabétique (#, A–Z) : groupes dont la lettre du nom correspond à
-  // `letter` — accents normalisés. null = tous les groupes.
-  const filteredGroups = useMemo(
-    () => (letter ? groups.filter((g) => letterOf(g.name) === letter) : groups),
-    [groups, letter]
-  )
-  const currentGroup = openGroup ? groups.find((g) => g.key === openGroup) : null
-  useEffect(() => {
-    if (openGroup && !groups.some((g) => g.key === openGroup)) onOpenGroup(null)
-  }, [groups, openGroup, onOpenGroup])
-
-  // ------- Vue pilotée par les préférences d'affichage (grille / liste) -------
   const isList = settings.view === 'list'
   const cardView = settings.jukebox ? 'jukebox' : 'card'
   const cardProps = useMemo(
@@ -336,284 +396,137 @@ function SharedVinylsView({ vinyls, q, letter, openGroup, onOpenGroup, onResetLe
     [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
   )
   const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
-  const openDetailCb = useCallback((v) => onDetail(v), [onDetail])
+  const openDetailCb = useCallback((item) => onDetail(item), [onDetail])
 
-  // Nom AFFICHÉ du groupe niveau 2 : « Divers » si non étiqueté, sinon son nom.
-  const currentGroupName = currentGroup
-    ? (currentGroup.isUnlabeled ? t('collection.groupNoArtist') : currentGroup.name)
-    : ''
-
-  return (
-    <>
-      {q ? (
-        // ------- Recherche en cours : liste à plat de tous les résultats -------
-        isList ? (
-          <ItemList
-            type="vinyl"
-            items={vinyls}
-            actions={[]}
-            onDetail={openDetailCb}
-            showTitle={settings.showTitle}
-            showYear={settings.showYear}
-            showBadges={settings.showBadges}
-          />
-        ) : (
-          <div className={gridCls}>
-            {vinyls.map((v) => (
-              <VinylCard
-                key={v.id}
-                vinyl={v}
-                onClick={() => onDetail(v)}
-                {...cardProps}
-              />
-            ))}
-          </div>
-        )
-      ) : currentGroup ? (
-        // ------- Niveau 2 : disques de l'artiste ouvert (lecture seule) -------
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button className="btn-ghost btn-back-glow" onClick={() => onOpenGroup(null)}>
-                {t('collection.allArtists')}
-              </button>
-              <div>
-                {/* cb-group-title : lettrage « case de BD » sous le thème Comic Books. */}
-                <h2 className="cb-group-title text-xl font-extrabold text-white" title={currentGroupName}>
-                  {currentGroupName}
-                </h2>
-                <p className="text-sm text-slate-400">
-                  {t('collection.vinylsCount', { count: currentGroup.items.length })}
-                  {currentGroup.items[0]?.label ? ` — ${currentGroup.items[0].label}` : ''}
-                </p>
-              </div>
-            </div>
-            {/* AUCUN bouton « Ajouter pour cet artiste » — lecture seule stricte. */}
-          </div>
-
-          {isList ? (
-            <ItemList
-              type="vinyl"
-              items={currentGroup.items}
-              actions={[]}
-              onDetail={openDetailCb}
-              showTitle={settings.showTitle}
-              showYear={settings.showYear}
-              showBadges={settings.showBadges}
-            />
-          ) : (
-            <div className={gridCls}>
-              {currentGroup.items.map((v) => (
-                <VinylCard
-                  key={v.id}
-                  vinyl={v}
-                  onClick={() => onDetail(v)}
-                  {...cardProps}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        // ------- Niveau 1 : accordéons par artiste (liste) / tuiles (grille) -------
-        filteredGroups.length === 0 ? (
-          <EmptyState
-            title={t('collection.noResults')}
-            subtitle={t('collection.noLetterMatch', { letter })}
-            action={<button className="btn-ghost" onClick={() => onResetLetter()}>{t('collection.resetFilter')}</button>}
-          />
-        ) : isList ? (
-          <GroupedItemList
-            type="vinyl"
-            groups={filteredGroups}
-            actions={[]}
-            onDetail={openDetailCb}
-            showTitle={settings.showTitle}
-            showYear={settings.showYear}
-            showBadges={settings.showBadges}
-          />
-        ) : (
-          <div className={gridCls}>
-            {filteredGroups.map((g) => (
-              <GroupCard
-                key={g.key}
-                name={g.name}
-                count={g.items.length}
-                coverUrl={g.coverUrl}
-                artistImage={g.artistImage}
-                // Éléments du dossier (disques) : alimente le collage « Vignettes »
-                // (max 4 jaquettes tirées au hasard, grille 2×2) — réservé aux
-                // dossiers parents NON VIDE.
-                children={g.items}
-                variant="vinyl"
-                view={cardView}
-                imageType={settings.imageType}
-                showTitle={settings.showTitle}
-                isUnlabeled={g.isUnlabeled}
-                onClick={() => onOpenGroup(g.key)}
-              />
-            ))}
-          </div>
-        )
-      )}
-    </>
-  )
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   VUE BD PARTAGÉES — hiérarchie Séries → Tomes (lecture seule)
-   ═══════════════════════════════════════════════════════════════════════ */
-function SharedComicsView({ comics, q, letter, openGroup, onOpenGroup, onResetLetter, onDetail }) {
-  const { settings } = useDisplay()
-  const { t } = useTranslation()
-
-  const groups = useMemo(() => groupComicsBySeries(comics), [comics])
-  // Filtre alphabétique (#, A–Z) : séries dont la lettre du nom correspond à
-  // `letter` — accents normalisés. null = toutes les séries.
-  const filteredGroups = useMemo(
-    () => (letter ? groups.filter((g) => letterOf(g.name) === letter) : groups),
-    [groups, letter]
-  )
+  // Groupe ouvert au niveau 2 (null = vue racine).
   const currentGroup = openGroup ? groups.find((g) => g.key === openGroup) : null
   useEffect(() => {
     if (openGroup && !groups.some((g) => g.key === openGroup)) onOpenGroup(null)
   }, [groups, openGroup, onOpenGroup])
 
-  // ------- Vue pilotée par les préférences d'affichage (grille / liste) -------
-  const isList = settings.view === 'list'
-  const cardView = settings.jukebox ? 'jukebox' : 'card'
-  const cardProps = useMemo(
-    () => ({
-      view: cardView,
-      showTitle: settings.showTitle,
-      showYear: settings.showYear,
-      showBadges: settings.showBadges,
-      imageType: settings.imageType,
-    }),
-    [cardView, settings.showTitle, settings.showYear, settings.showBadges, settings.imageType]
-  )
-  const gridCls = 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4'
-  const openDetailCb = useCallback((c) => onDetail(c), [onDetail])
+  // Libellé du compteur du groupe ouvert (niveau 2).
+  const groupCountLabel = useMemo(() => {
+    if (!currentGroup) return ''
+    const count = currentGroup.items.length
+    if (scope === 'vinyls') return t('collection.vinylsCount', { count })
+    if (scope === 'comics') return t('collection.albumsCount', { count })
+    if (scope === 'games') return t('collection.gamesCount', { count })
+    if (scope === 'movies') return t('collection.moviesCount', { count })
+    if (scope === 'books' && currentGroup.countLabelKey) return t(currentGroup.countLabelKey, { count: currentGroup.countLabelCount ?? count })
+    if (scope === 'tabletop' && currentGroup.countLabelKey) return t(currentGroup.countLabelKey, { count: currentGroup.countLabelCount ?? count })
+    return t('collection.moviesCount', { count })
+  }, [currentGroup, scope, t])
 
-  // Nom AFFICHÉ du groupe (série) au niveau 2 : « Hors série » si non étiquetée.
-  const currentGroupName = currentGroup
-    ? (currentGroup.isUnlabeled ? t('collection.groupNoSeries') : currentGroup.name)
-    : ''
+  // Rendu d'une liste d'éléments (grille de cartes / liste compacte).
+  const renderItems = (list) =>
+    isList ? (
+      <ItemList type={itemType} items={list} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
+    ) : (
+      <div className={gridCls}>
+        {list.map((item) => (
+          <Card key={item.id} {...{ [cardProp]: item }} onClick={() => onDetail(item)} {...cardProps} />
+        ))}
+      </div>
+    )
 
   return (
-    <>
-      {q ? (
+    <div className="space-y-6">
+      {/* Barre d'actions : compteur → recherche → vue. AUCUN bouton « Ajouter ». */}
+      <div className="cb-actions flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3">
+        <CollectionCounter type={cfg.counterType} {...counterProps} />
+        <CollectionSearch value={q} onChange={(e) => { setQ(e.target.value); onResetLetter() }} />
+        {/* « Vignettes » : activable uniquement si au moins un dossier parent /
+            regroupement NON VIDE (groupe avec ≥ 1 élément). */}
+        <ViewToolbar hasParentGroups={hasParentGroups} />
+      </div>
+
+      {/* Filtre alphabétique (#, A–Z) : visible UNIQUEMENT sur la vue principale
+          (niveau 1) hors recherche — mêmes conditions que les pages personnelles. */}
+      {!q && !currentGroup && items.length > 0 && (
+        <AlphabetFilterBar
+          labels={[...groups.map((g) => g.name), ...standalone.map((i) => i.title)]}
+          value={letter}
+          onChange={setLetter}
+        />
+      )}
+
+      {q && items.length === 0 ? (
+        // ------- Recherche sans résultat -------
+        <EmptyState
+          title={t('collection.noResults')}
+          subtitle={t(cfg.noMatch, { q })}
+          action={<button className="btn-ghost" onClick={() => setQ('')}>{t('collection.resetSearch')}</button>}
+        />
+      ) : !q && items.length === 0 ? (
+        // ------- Collection vide (aucun élément en base) -------
+        <EmptyState title={t(cfg.emptyTitle)} subtitle={t('sharedCollection.emptySubtitle')} />
+      ) : q ? (
         // ------- Recherche en cours : liste à plat de tous les résultats -------
-        isList ? (
-          <ItemList
-            type="comic"
-            items={comics}
-            actions={[]}
-            onDetail={openDetailCb}
-            showTitle={settings.showTitle}
-            showYear={settings.showYear}
-            showBadges={settings.showBadges}
-          />
-        ) : (
-          <div className={gridCls}>
-            {comics.map((c) => (
-              <ComicCard key={c.id} comic={c} onClick={() => onDetail(c)} {...cardProps} />
-            ))}
-          </div>
-        )
+        renderItems(items)
       ) : currentGroup ? (
-        // ------- Niveau 2 : albums de la série ouverte (lecture seule) -------
+        // ------- Niveau 2 : éléments du groupe ouvert (lecture seule) -------
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button className="btn-ghost btn-back-glow" onClick={() => onOpenGroup(null)}>
-                {t('collection.allSeries')}
+                {t(cfg.backLabel)}
               </button>
               <div>
                 {/* cb-group-title : lettrage « case de BD » sous le thème Comic Books. */}
-                <h2 className="cb-group-title text-xl font-extrabold text-white" title={currentGroupName}>
-                  {currentGroupName}
+                <h2 className="cb-group-title text-xl font-extrabold text-white" title={currentGroup.name}>
+                  {currentGroup.isUnlabeled && scope === 'vinyls' ? t('collection.groupNoArtist') : currentGroup.name}
                 </h2>
-                {/* « X albums sur Y albums » quand le TOTAL D'ALBUMS de la
-                    série est renseigné (saisi MANUELLEMENT dans le formulaire,
-                    menu 1–99 — series.total_albums) ; sinon repli sur le simple
-                    compteur « X albums ». Composition albumsCount(owned) +
-                    seriesTotalOf + albumsCount(total) : singulier/pluriel gérés
-                    par la clé albumsCount existante (par langue). */}
-                <p className="text-sm text-slate-400">
-                  {currentGroup.totalAlbums
-                    ? `${t('collection.albumsCount', { count: currentGroup.items.length })} ${t('collection.seriesTotalOf')} ${t('collection.albumsCount', { count: currentGroup.totalAlbums })}`
-                    : t('collection.albumsCount', { count: currentGroup.items.length })}
-                  {currentGroup.items[0]?.authors ? ` — ${currentGroup.items[0].authors}` : ''}
-                </p>
+                <p className="text-sm text-slate-400">{groupCountLabel}</p>
               </div>
             </div>
-            {/* AUCUN bouton « Ajouter dans la série » — lecture seule stricte. */}
+            {/* AUCUN bouton « Ajouter » — lecture seule stricte. */}
           </div>
-
-          {isList ? (
-            <ItemList
-              type="comic"
-              items={currentGroup.items}
-              actions={[]}
-              onDetail={openDetailCb}
-              showTitle={settings.showTitle}
-              showYear={settings.showYear}
-              showBadges={settings.showBadges}
-            />
-          ) : (
-            <div className={gridCls}>
-              {currentGroup.items.map((c) => (
-                <ComicCard key={c.id} comic={c} onClick={() => onDetail(c)} {...cardProps} />
-              ))}
-            </div>
+          {renderItems(currentGroup.items)}
+        </div>
+      ) : filteredGroups.length === 0 && standalone.length === 0 ? (
+        // ------- Niveau 1 : aucun groupe ni élément autonome ne correspond au filtre lettre -------
+        <EmptyState
+          title={t('collection.noResults')}
+          subtitle={t('collection.noLetterMatch', { letter })}
+          action={<button className="btn-ghost" onClick={() => onResetLetter()}>{t('collection.resetFilter')}</button>}
+        />
+      ) : isList ? (
+        // ------- Niveau 1 : accordéons par groupe + éléments autonomes à plat (vue liste) -------
+        <div className="space-y-4">
+          {groups.length > 0 && (
+            <GroupedItemList type={itemType} groups={filteredGroups} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
+          )}
+          {standalone.length > 0 && (
+            <ItemList type={itemType} items={standalone} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
           )}
         </div>
       ) : (
-        // ------- Niveau 1 : accordéons par série (liste) / tuiles (grille) -------
-        filteredGroups.length === 0 ? (
-          <EmptyState
-            title={t('collection.noResults')}
-            subtitle={t('collection.noLetterMatch', { letter })}
-            action={<button className="btn-ghost" onClick={() => onResetLetter()}>{t('collection.resetFilter')}</button>}
-          />
-        ) : isList ? (
-          <GroupedItemList
-            type="comic"
-            groups={filteredGroups}
-            actions={[]}
-            onDetail={openDetailCb}
-            showTitle={settings.showTitle}
-            showYear={settings.showYear}
-            showBadges={settings.showBadges}
-          />
-        ) : (
-          <div className={gridCls}>
-            {filteredGroups.map((g) => (
-              <GroupCard
-                key={g.key}
-                name={g.name}
-                count={g.items.length}
-                coverUrl={g.coverUrl}
-                seriesImage={g.seriesImage}
-                // Éléments du dossier (tomes) : alimente le collage « Vignettes »
-                // (max 4 couvertures tirées au hasard, grille 2×2) — réservé aux
-                // dossiers parents NON VIDE.
-                children={g.items}
-                // Total d'albums PUBLIÉS de la série (series.total_albums — compté
-                // par le backend via Open Library / Google Books) : sous-titre
-                // « X albums sur Y albums » ; null -> repli « X albums ».
-                totalAlbums={g.totalAlbums}
-                view={cardView}
-                imageType={settings.imageType}
-                showTitle={settings.showTitle}
-                isUnlabeled={g.isUnlabeled}
-                onClick={() => onOpenGroup(g.key)}
-              />
-            ))}
-          </div>
-        )
+        // ------- Niveau 1 : tuiles par groupe + éléments autonomes à plat (vue grille) -------
+        <div className={gridCls}>
+          {filteredGroups.map((g) => (
+            <GroupCard
+              key={g.key}
+              variant={itemType}
+              name={g.name}
+              count={g.items.length}
+              coverUrl={g.coverUrl}
+              children={g.items}
+              artistImage={scope === 'vinyls' ? g.artistImage : undefined}
+              seriesImage={scope === 'comics' ? g.seriesImage : undefined}
+              parentImage={g.parentImage}
+              totalAlbums={scope === 'comics' ? g.totalAlbums : undefined}
+              isUnlabeled={g.isUnlabeled}
+              view={cardView}
+              imageType={settings.imageType}
+              showTitle={settings.showTitle}
+              onClick={() => onOpenGroup(g.key)}
+            />
+          ))}
+          {standalone.map((item) => (
+            <Card key={item.id} {...{ [cardProp]: item }} onClick={() => onDetail(item)} {...cardProps} />
+          ))}
+        </div>
       )}
-    </>
+    </div>
   )
 }

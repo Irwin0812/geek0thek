@@ -19,16 +19,36 @@ import Avatar from '../components/Avatar.jsx'
 //
 //   - liste des AUTRES utilisateurs (GET /api/users/all, tout compte
 //     authentifié — pas besoin d'être admin),
-//   - interrupteur par utilisateur : autoriser / retirer l'accès
-//     (POST / DELETE /api/users/library-shares, scope « all »),
-//   - section « Collections partagées avec moi » : accès reçus des
-//     autres utilisateurs (GET /api/users/library-shares).
+//   - PARTAGE GRANULAIRE MULTI-BIBLIOTHÈQUES : pour chaque membre, une
+//     multi-sélection des 6 bibliothèques + un interrupteur « Accès en
+//     consultation ». L'ensemble des scopes est enregistré ATOMIQUEMENT via
+//     PUT /api/users/library-shares/:recipientId (réconciliation idempotente).
+//   - section « Collections partagées avec moi » : accès reçus des autres
+//     utilisateurs, avec une pastille par bibliothèque réellement partagée.
+//
+// RÈGLES D'INTERRUPTEUR :
+//   1. Activer « autorisé » SANS rien de coché → cocher AUTOMATIQUEMENT toutes
+//      les bibliothèques puis enregistrer (partage des 6).
+//   2. Déjà autorisé et l'utilisateur DÉCOCHE TOUT (sélection vide) → revenir
+//      AUTOMATIQUEMENT à « non autorisé » (révocation totale).
+//   3. Changement de sélection PENDANT que c'est autorisé → enregistrer UNIQUE-
+//      MENT les bibliothèques cochées.
+//   4. Désactiver l'interrupteur → révocation totale.
+//
+// RÉTROCOMPATIBILITÉ : un partage existant en scope « all » est affiché comme
+// « toutes les bibliothèques cochées » ; toute modification le remplace par les
+// scopes spécifiques choisis (le backend réconcilie).
 //
 // Le contrôle d'accès est appliqué côté backend (canConsult de
-// middlewares/auth.js) sur les routes de lecture des collections :
-// un destinataire d'un partage peut consulter les disques / BD du
+// middlewares/auth.js) sur les routes de lecture des collections : un
+// destinataire d'un partage peut consulter les bibliothèques accordées du
 // propriétaire, sans jamais pouvoir les modifier.
 // ------------------------------------------------------------
+
+// Les 6 bibliothèques de l'application, dans l'ordre canonique d'affichage
+// (onglets / badges). Chaque clé correspond au scope backend (cf. SHARE_SCOPES
+// de userController.js) et à la clé i18n `sharedLibraries.scope_<clé>`.
+const LIBRARY_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop']
 
 export default function SharedLibraries() {
   const { user: me } = useAuth()
@@ -37,6 +57,7 @@ export default function SharedLibraries() {
   const [shares, setShares] = useState({ sharedWith: [], sharedWithMe: [] })
   const [loadError, setLoadError] = useState('')
   const [busyId, setBusyId] = useState(null) // id utilisateur en cours de bascule
+  const [openMenuId, setOpenMenuId] = useState(null) // id du membre dont le menu est ouvert
   const [toast, setToast] = useState(null) // { key, params } → traduit via t()
 
   const flash = (key, params = null) => {
@@ -59,42 +80,39 @@ export default function SharedLibraries() {
   useEffect(() => { load() }, [])
 
   // Accès accordés par le compte courant, indexés par id du destinataire :
-  // un utilisateur peut cumuler plusieurs partages (ex. « vinyls » + « comics »)
-  // — l'interrupteur est ACTIF dès qu'au moins un partage existe pour lui.
+  // chaque entrée est un ENSEMBLE de scopes cochés. Un partage en scope « all »
+  // équivaut aux 6 bibliothèques ; sinon ce sont les scopes spécifiques.
   const grantedByRecipient = useMemo(() => {
     const map = new Map()
     for (const share of shares.sharedWith || []) {
       const id = share.user && share.user.id
       if (!id) continue
-      if (!map.has(id)) map.set(id, [])
-      map.get(id).push(share)
+      if (!map.has(id)) map.set(id, new Set())
+      const set = map.get(id)
+      if (share.scope === 'all') {
+        LIBRARY_SCOPES.forEach((s) => set.add(s))
+      } else if (LIBRARY_SCOPES.includes(share.scope)) {
+        set.add(share.scope)
+      }
     }
     return map
   }, [shares])
 
-  // Bascule d'un interrupteur : autorise (POST, scope « all ») ou retire
-  // (DELETE de CHAQUE partage existant pour ce destinataire). L'état local
-  // est mis à jour immédiatement (optimiste) puis resynchronisé avec l'API.
-  const toggle = async (target) => {
+  const checkedFor = (u) => grantedByRecipient.get(u.id) || new Set()
+
+  // Enregistre ATOMIQUEMENT l'ensemble des scopes d'un destinataire via PUT,
+  // puis resynchronise l'état réel depuis l'API. `scopes` est le tableau des
+  // bibliothèques à ACCORDER ([] = révocation totale).
+  const applyScopes = async (target, scopes) => {
     if (!target || target.id === me.id || busyId !== null) return
     setBusyId(target.id)
     try {
-      const existing = grantedByRecipient.get(target.id) || []
-      if (existing.length > 0) {
-        // RETRAIT : suppression de tous les partages vers ce destinataire.
-        await Promise.all(existing.map((share) => api.libraryShares.remove(share.id)))
-        setShares((s) => ({
-          ...s,
-          sharedWith: s.sharedWith.filter((sh) => !(sh.user && sh.user.id === target.id)),
-        }))
-        flash('sharedLibraries.revoked', { name: `${target.firstName} ${target.lastName}`.trim() })
-      } else {
-        // AUTORISATION : ouverture de l'accès en consultation (scope « all » =
-        // disques ET BD). Le backend déclenche l'e-mail n°2 au destinataire.
-        const { share } = await api.libraryShares.create({ userId: target.id, scope: 'all' })
-        setShares((s) => ({ ...s, sharedWith: [share, ...s.sharedWith] }))
-        flash('sharedLibraries.granted', { name: `${target.firstName} ${target.lastName}`.trim() })
-      }
+      await api.libraryShares.set(target.id, { scopes })
+      await load()
+      flash(
+        scopes.length > 0 ? 'sharedLibraries.granted' : 'sharedLibraries.revoked',
+        { name: `${target.firstName} ${target.lastName}`.trim() }
+      )
     } catch (err) {
       // Échec (réseau / 403…) : resynchronise l'état réel depuis l'API.
       setLoadError('')
@@ -103,6 +121,32 @@ export default function SharedLibraries() {
     } finally {
       setBusyId(null)
     }
+  }
+
+  // Bascule de l'interrupteur « Accès en consultation ».
+  const onToggle = (target) => {
+    const checked = checkedFor(target)
+    if (checked.size > 0) {
+      // RETRAIT : révocation totale (toutes les bibliothèques).
+      applyScopes(target, [])
+    } else {
+      // AUTORISATION : si rien n'est coché → cocher AUTOMATIQUEMENT toutes les
+      // bibliothèques par défaut, puis enregistrer. (Règle 1.)
+      const toSave = checked.size > 0 ? [...checked] : LIBRARY_SCOPES
+      applyScopes(target, toSave)
+    }
+  }
+
+  // Changement d'une bibliothèque dans la multi-sélection (uniquement pertinent
+  // quand l'accès est déjà accordé). Si la sélection devient VIDE → révocation
+  // automatique (retour à « non autorisé »). (Règles 2 & 3.)
+  const onScopeToggle = (target, scope) => {
+    const checked = checkedFor(target)
+    if (checked.size === 0) return // pas encore autorisé : la sélection est inactive
+    const next = new Set(checked)
+    if (next.has(scope)) next.delete(scope)
+    else next.add(scope)
+    applyScopes(target, LIBRARY_SCOPES.filter((s) => next.has(s)))
   }
 
   const others = users.filter((u) => u.id !== me.id)
@@ -126,6 +170,7 @@ export default function SharedLibraries() {
       <section className="card overflow-x-auto">
         <div className="px-4 pt-4">
           <h2 className="font-bold text-white">{t('sharedLibraries.grantedTitle')}</h2>
+          <p className="mt-1 text-xs text-slate-500">{t('sharedLibraries.grantedHint')}</p>
         </div>
 
         {loadError ? (
@@ -138,15 +183,16 @@ export default function SharedLibraries() {
               <tr className="text-left text-xs uppercase tracking-wider text-slate-500 border-b border-night-600/60">
                 <th className="px-4 py-3 whitespace-nowrap">{t('sharedLibraries.colMember')}</th>
                 <th className="px-4 py-3 whitespace-nowrap">{t('sharedLibraries.colLogin')}</th>
-                <th className="px-4 py-3 whitespace-nowrap">{t('sharedLibraries.colVinyls')}</th>
-                <th className="px-4 py-3 whitespace-nowrap">{t('sharedLibraries.colComics')}</th>
+                <th className="px-4 py-3 whitespace-nowrap">{t('sharedLibraries.colLibraries')}</th>
                 <th className="px-4 py-3 text-right whitespace-nowrap">{t('sharedLibraries.colAccess')}</th>
               </tr>
             </thead>
             <tbody>
               {others.map((u) => {
-                const granted = (grantedByRecipient.get(u.id) || []).length > 0
+                const checked = checkedFor(u)
+                const granted = checked.size > 0
                 const busy = busyId === u.id
+                const menuOpen = openMenuId === u.id
                 return (
                   <tr key={u.id} className="border-b border-night-700/50 hover:bg-night-700/20">
                     <td className="px-4 py-3 whitespace-nowrap">
@@ -159,12 +205,70 @@ export default function SharedLibraries() {
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-300 whitespace-nowrap">{u.login}</td>
-                    <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{u.vinylCount ?? '—'}</td>
-                    <td className="px-4 py-3 text-slate-300 whitespace-nowrap">{u.comicCount ?? '—'}</td>
+                    {/* Multi-sélection des bibliothèques : inactive tant que l'accès
+                        n'est pas accordé ; active (et enregistrée à chaque change-
+                        ment) dès qu'il l'est. Le menu reste ouvert pour cocher
+                        plusieurs bibliothèques ; un clic extérieur le referme. */}
+                    <td className="px-4 py-3">
+                      <div className="relative inline-block">
+                        <button
+                          type="button"
+                          disabled={!granted || busy}
+                          aria-haspopup="listbox"
+                          aria-expanded={menuOpen}
+                          aria-label={`${t('sharedLibraries.selectLibraries')} — ${u.firstName} ${u.lastName}`}
+                          onClick={() => setOpenMenuId(menuOpen ? null : u.id)}
+                          className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70 ${
+                            granted
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                              : 'cursor-not-allowed border-night-600/60 bg-night-700/30 text-slate-500'
+                          }`}
+                        >
+                          <span className="whitespace-nowrap">
+                            {granted
+                              ? (checked.size === LIBRARY_SCOPES.length
+                                ? t('sharedLibraries.allSelected')
+                                : checked.size)
+                              : t('sharedLibraries.none')}
+                          </span>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                            className={`h-3.5 w-3.5 transition-transform ${menuOpen ? 'rotate-180' : ''}`}>
+                            <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        </button>
+
+                        {menuOpen && (
+                          <>
+                            {/* Voile transparent : referme le menu au clic extérieur. */}
+                            <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />
+                            <ul
+                              role="listbox"
+                              aria-multiselectable="true"
+                              className="absolute left-0 z-20 mt-1 w-56 rounded-lg border border-night-500 bg-night-800 py-1 shadow-xl shadow-black/50"
+                            >
+                              {LIBRARY_SCOPES.map((scope) => (
+                                <li key={scope} role="option" aria-selected={checked.has(scope)}>
+                                  <label className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-slate-200 hover:bg-night-700/60">
+                                    <input
+                                      type="checkbox"
+                                      className="h-4 w-4 accent-emerald-500"
+                                      checked={checked.has(scope)}
+                                      disabled={busy}
+                                      onChange={() => onScopeToggle(u, scope)}
+                                    />
+                                    <span className="flex-1">{t(`sharedLibraries.scope_${scope}`)}</span>
+                                  </label>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {/* Interrupteur d'autorisation (lecture seule) : actif =
-                          accès accordé. Le backend applique le contrôle via
-                          canConsult sur les routes de lecture des collections. */}
+                      {/* Interrupteur d'autorisation (lecture seule) : actif = accès
+                          accordé. Le backend applique le contrôle via canConsult sur
+                          les routes de lecture des collections. */}
                       <div className="flex items-center justify-end gap-2">
                         <span className={`text-xs ${granted ? 'text-emerald-300' : 'text-slate-500'}`}>
                           {t(granted ? 'sharedLibraries.accessGranted' : 'sharedLibraries.accessDenied')}
@@ -175,7 +279,7 @@ export default function SharedLibraries() {
                           aria-checked={granted}
                           aria-label={`${t('sharedLibraries.toggleLabel')} — ${u.firstName} ${u.lastName}`}
                           disabled={busy}
-                          onClick={() => toggle(u)}
+                          onClick={() => onToggle(u)}
                           className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/70 disabled:opacity-50 ${
                             granted ? 'bg-emerald-500' : 'bg-night-600'
                           }`}
@@ -206,13 +310,12 @@ export default function SharedLibraries() {
           <ul className="mt-3 divide-y divide-night-700/50">
             {(shares.sharedWithMe || []).map((share) => {
               const owner = share.user || {}
-              // LECTURE SEULE : la carte de l'émetteur ET les badges de scope
-              // (« Disques et BD » / « Disques » / « BD ») sont CLIQUABLES —
-              // ils redirigent vers la vue partagée de la collection de
-              // l'émetteur (/shared/:ownerUserId), consultée sous l'identité
-              // de l'utilisateur connecté (jamais celle de l'émetteur).
-              const scopeTabs =
-                share.scope === 'all' ? ['vinyls', 'comics'] : [share.scope]
+              // LECTURE SEULE : la carte de l'émetteur ET les badges de scope sont
+              // CLIQUABLES — ils redirigent vers la vue partagée de la collection
+              // de l'émetteur (/shared/:ownerUserId), consultée sous l'identité de
+              // l'utilisateur connecté (jamais celle de l'émetteur).
+              // Une pastille par bibliothèque RÉELLEMENT partagée : « all » → les 6.
+              const scopeTabs = share.scope === 'all' ? LIBRARY_SCOPES : [share.scope]
               return (
                 <li key={share.id} className="py-2.5">
                   <div className="flex items-center gap-3">
@@ -230,9 +333,9 @@ export default function SharedLibraries() {
                         <div className="text-xs text-slate-500">{owner.login}</div>
                       </div>
                     </Link>
-                    {/* Badges de scope cliquables : chaque badge ouvre la vue
-                        partagée du média correspondant (disques / BD). */}
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    {/* Badges de scope cliquables : une pastille par bibliothèque
+                        réellement partagée (disques / BD / livres / films / jeux…). */}
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {scopeTabs.map((scope) => (
                         <Link
                           key={scope}

@@ -171,12 +171,18 @@ export const api = {
   // --- Partage de bibliothèque (accès en consultation, lecture seule) ---
   // GET  -> { sharedWith: [...], sharedWithMe: [...] } : partages donnés par
   //          le compte courant + partages reçus (collections d'autrui).
-  // POST -> body { userId, scope: 'vinyls' | 'comics' | 'all' } : ouverture de
-  //          l'accès à SA collection pour un autre utilisateur (e-mail n°2).
+  // POST -> body { userId, scope: 'vinyls' | 'comics' | 'books' | 'movies' |
+  //          'games' | 'tabletop' | 'all' } : ouverture de l'accès à SA
+  //          collection pour un autre utilisateur (e-mail n°2).
+  // PUT  /:recipientId -> body { scopes: string[], [ownerId] } : définition
+  //          ATOMIQUE des scopes d'un destinataire (partage granulaire
+  //          multi-bibliothèques) ; [] = révocation totale. Renvoie
+  //          { shares: [...] } à jour.
   // DELETE /:id — retrait de l'accès (propriétaire ou admin uniquement).
   libraryShares: {
     list: () => request('/users/library-shares'),
     create: (payload) => request('/users/library-shares', { method: 'POST', body: payload }),
+    set: (recipientId, payload) => request(`/users/library-shares/${recipientId}`, { method: 'PUT', body: payload }),
     remove: (id) => request(`/users/library-shares/${id}`, { method: 'DELETE' }),
   },
 
