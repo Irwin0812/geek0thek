@@ -556,7 +556,7 @@ function SharedLibraryView({
           </div>
           {renderItems(currentGroup.items)}
         </div>
-      ) : filteredGroups.length === 0 && standalone.length === 0 ? (
+      ) : groups.length === 0 && standalone.length === 0 ? (
         // ------- Niveau 1 : aucun groupe ni élément autonome ne correspond au filtre lettre -------
         <EmptyState
           title={t('collection.noResults')}
@@ -567,7 +567,7 @@ function SharedLibraryView({
         // ------- Niveau 1 : accordéons par groupe + éléments autonomes à plat (vue liste) -------
         <div className="space-y-4">
           {groups.length > 0 && (
-            <GroupedItemList type={itemType} groups={filteredGroups} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
+            <GroupedItemList type={itemType} groups={groups} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
           )}
           {standalone.length > 0 && (
             <ItemList type={itemType} items={standalone} actions={[]} onDetail={openDetailCb} showTitle={settings.showTitle} showYear={settings.showYear} showBadges={settings.showBadges} />
@@ -576,7 +576,7 @@ function SharedLibraryView({
       ) : (
         // ------- Niveau 1 : tuiles par groupe + éléments autonomes à plat (vue grille) -------
         <div className={gridCls}>
-          {filteredGroups.map((g) => (
+          {groups.map((g) => (
             <GroupCard
               key={g.key}
               variant={itemType}
