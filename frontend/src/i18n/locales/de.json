@@ -1466,6 +1466,11 @@
     "resultSeries": "{{count}} Serie(n) erstellt",
     "resultSkipped": "{{count}} Zeile(n) übersprungen (Duplikate oder ungültig)"
   },
+  "errorBoundary": {
+    "title": "Ein Fehler ist aufgetreten",
+    "message": "Der Inhalt dieser Seite konnte nicht angezeigt werden. Ihre Daten sind sicher: Laden Sie die Seite neu, um es erneut zu versuchen.",
+    "reload": "Seite neu laden"
+  },
   "footer": {
     "support": "Unterstützen Sie das Projekt!",
     "paypal": "Mit PayPal spenden",

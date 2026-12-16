@@ -9,6 +9,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { switchTheme } from './services/theme.js'
+import ErrorBoundary from './components/ErrorBoundary.jsx'
 import App from './App.jsx'
 import './i18n/i18n.js'
 import './index.css'
@@ -38,7 +39,12 @@ switchTheme()
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
-      <App />
+      {/* Filet de sécurité : une erreur de rendu non interceptée ne doit JAMAIS
+          effondrer la page sur un écran vide — le boundary affiche un message
+          explicite + rechargement (cf. ErrorBoundary.jsx). */}
+      <ErrorBoundary>
+        <App />
+      </ErrorBoundary>
     </BrowserRouter>
   </React.StrictMode>,
 )

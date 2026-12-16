@@ -1466,6 +1466,11 @@
     "resultSeries": "{{count}} serie(s) aangemaakt",
     "resultSkipped": "{{count}} rij(en) overgeslagen (duplicaten of ongeldig)"
   },
+  "errorBoundary": {
+    "title": "Er is een fout opgetreden",
+    "message": "De inhoud van deze pagina kon niet worden weergegeven. Uw gegevens zijn veilig: herlaad de pagina om het opnieuw te proberen.",
+    "reload": "Pagina herladen"
+  },
   "footer": {
     "support": "Steun het project!",
     "paypal": "Doneer via PayPal",

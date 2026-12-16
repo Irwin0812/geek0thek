@@ -1466,6 +1466,11 @@
     "resultSeries": "{{count}} série(s) créée(s)",
     "resultSkipped": "{{count}} ligne(s) sautée(s) (doublons ou invalides)"
   },
+  "errorBoundary": {
+    "title": "Une erreur est survenue",
+    "message": "Le contenu de cette page n'a pas pu être affiché. Vos données ne sont pas perdues : rechargez la page pour réessayer.",
+    "reload": "Recharger la page"
+  },
   "footer": {
     "support": "Soutenez le projet !",
     "paypal": "Faire un don avec PayPal",

@@ -1466,6 +1466,11 @@
     "resultSeries": "{{count}} series created",
     "resultSkipped": "{{count}} row(s) skipped (duplicates or invalid)"
   },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "message": "This page could not be displayed. Your data is safe: reload the page to try again.",
+    "reload": "Reload the page"
+  },
   "footer": {
     "support": "Support the project!",
     "paypal": "Donate with PayPal",

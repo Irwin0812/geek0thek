@@ -1466,6 +1466,11 @@
     "resultSeries": "{{count}} serie(s) creada(s)",
     "resultSkipped": "{{count}} fila(s) omitida(s) (duplicados o inválidas)"
   },
+  "errorBoundary": {
+    "title": "Se produjo un error",
+    "message": "No se pudo mostrar el contenido de esta página. Tus datos están a salvo: recarga la página para reintentar.",
+    "reload": "Recargar la página"
+  },
   "footer": {
     "support": "¡Apoya el proyecto!",
     "paypal": "Donar con PayPal",
