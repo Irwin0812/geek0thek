@@ -7,7 +7,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { api, clearSession, getToken, saveSession } from './services/api.js'
+import { api, clearSession, endImpersonationOnClose, getToken, jwtClaims, saveSession } from './services/api.js'
 import Navbar from './components/Navbar.jsx'
 import ImpersonationBanner from './components/ImpersonationBanner.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
@@ -76,6 +76,20 @@ export default function App() {
       }
       try {
         const { user: current } = await api.users.me()
+        // FERMETURE AUTOMATIQUE DE L'IMPERSONATION : si le JWT local porte la
+        // claim `impersonatedBy` mais que /users/me renvoie un profil SANS
+        // isImpersonating, c'est que l'impersonation a été levée côté serveur
+        // (fermeture d'onglet / navigateur — beacon POST /stop-impersonate/end)
+        // : on purge le JWT d'impersonation resté en localStorage. Le compte
+        // renvoyé est alors celui de l'ADMIN d'origine : on redirige vers
+        // /login (le prochain login restaurera la session admin normale).
+        const jwtImpersonating = Boolean(jwtClaims(getToken())?.impersonatedBy)
+        if (jwtImpersonating && !current.isImpersonating) {
+          clearSession()
+          setLoading(false)
+          window.location.assign('/login')
+          return
+        }
         // Thème enregistré dans le profil : appliqué immédiatement (avant la
         // première mise à jour du contexte de session) pour éviter un retour
         // aux couleurs de l'ancienne session pendant le chargement des pages.
@@ -89,6 +103,22 @@ export default function App() {
       }
     }
     bootstrap()
+
+    // FERMETURE AUTOMATIQUE DE L'IMPERSONATION À LA FERMETURE D'ONGLET /
+    // NAVIGATEUR (SANS couper sur refresh) : `pagehide` + visibilityState
+    // 'hidden' = l'onglet disparaît (fermeture d'onglet ou du navigateur).
+    // Un refresh (F5) ne déclenche PAS ce beacon (l'onglet reste ouvert,
+    // pagehide est suivi de pageshow) : l'impersonation y survit. Les
+    // navigations internes (React Router) et l'ouverture d'un lien dans un
+    // nouvel onglet n'émettent pas non plus ce signal. Cf.
+    // endImpersonationOnClose dans services/api.js.
+    const onPageHide = () => {
+      if (document.visibilityState === 'hidden') {
+        endImpersonationOnClose()
+      }
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => window.removeEventListener('pagehide', onPageHide)
   }, [])
 
   const auth = useMemo(
@@ -141,12 +171,10 @@ export default function App() {
         // drapeaux d'impersonation, on les déduit du JWT courant (claim
         // `impersonatedBy`) pour que la bannière s'affiche TOUJOURS.
         let nextUser = targetUser
-        try {
-          const payload = JSON.parse(atob(token.split('.')[1]))
-          if (!nextUser.isImpersonating && payload.impersonatedBy) {
-            nextUser = { ...nextUser, impersonatedBy: payload.impersonatedBy, isImpersonating: true }
-          }
-        } catch { /* jeton illisible : on garde le profil renvoyé tel quel */ }
+        const payload = jwtClaims(token)
+        if (!nextUser.isImpersonating && payload?.impersonatedBy) {
+          nextUser = { ...nextUser, impersonatedBy: payload.impersonatedBy, isImpersonating: true }
+        }
         saveSession({ token, user: nextUser })
         switchTheme(nextUser.theme)
         setUser(nextUser)

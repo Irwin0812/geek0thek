@@ -26,6 +26,79 @@ export const clearSession = () => {
 }
 
 /**
+ * FERMETURE AUTOMATIQUE DE L'IMPERSONATION À LA FERMETURE D'ONGLET / NAVIGATEUR.
+ *
+ * Le JWT d'impersonation est stocké en localStorage et SURVIT à la fermeture
+ * de l'onglet : sans ce mécanisme, un admin qui oublie de quitter
+ * l'impersonation resterait « incarné » au prochain chargement de la page.
+ *
+ * Principe — distinguer un REFRESH d'une FERMETURE :
+ *   - Un refresh (F5 / rechargement) ne déclenche JAMAIS ce beacon : le
+ *     document est remplacé mais l'onglet reste ouvert, et `pagehide` est
+ *     suivi d'un `pageshow` (persisted). L'impersonation RESTE ACTIVE.
+ *   - Une fermeture d'onglet ou du navigateur déclenche `pagehide` avec
+ *     `document.visibilityState === 'hidden'` : c'est UNIQUEMENT ce cas qui
+ *     envoie le beacon POST /api/admin/stop-impersonate/end (sendBeacon,
+ *     repli fetch keepalive) — le backend clôture la session d'impersonation
+ *     (ended_by = 'tab-close') et le prochain /users/me renverra le profil de
+ *     l'admin d'origine (le JWT d'impersonation est alors purgé par App.jsx).
+ *
+ * Faux positifs évités :
+ *   - Navigation interne (React Router) : aucun `pagehide` — jamais appelé.
+ *   - Ouverture d'un lien dans un NOUVEL onglet (target=_blank) : l'onglet
+ *     courant reste visible (`visibilityState !== 'hidden') — jamais appelé.
+ *   - Plusieurs onglets du navigateur : chaque onglet porte sa propre session
+ *     localStorage ; le beacon ne clôture que la session d'impersonation de
+ *     CET onglet (admin + cible du JWT envoyé), pas celle des autres.
+ *   - `visibilitychange` seul est insuffisant (onglet masqué ≠ fermé) : on
+ *     n'utilise QUE `pagehide` + `visibilityState === 'hidden'`, qui est le
+ *     signal fiable de disparition de l'onglet (fermeture, crash navigateur).
+ */
+/**
+ * Décode le payload d'un JWT (base64url → base64 avant atob) : renvoie
+ * l'objet de claims ou null si le jeton est illisible. `atob` seul échoue sur
+ * les caractères base64url ('-' / '_') — quasi systématique sur un payload
+ * contenant « impersonatedBy » — d'où la normalisation préalable.
+ */
+export function jwtClaims(token) {
+  try {
+    let b64 = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    while (b64.length % 4) b64 += '='
+    return JSON.parse(atob(b64))
+  } catch {
+    return null
+  }
+}
+
+export function endImpersonationOnClose() {
+  const token = getToken()
+  if (!token) return
+  // Le beacon ne doit partir QUE si le JWT courant porte la claim
+  // `impersonatedBy` (session d'impersonation en cours) — jamais pour une
+  // session normale (aucun effet de bord, aucun bruit serveur).
+  const claims = jwtClaims(token)
+  if (!claims || !claims.impersonatedBy) return
+
+  const url = '/api/admin/stop-impersonate/end'
+  // sendBeacon : conçu pour les fermetures d'onglet (envoi garanti même si la
+  // page est déjà en cours de destruction). Il ne peut PAS porter d'en-têtes
+  // personnalisés : le JWT est transmis dans le body JSON ({ token }) — le
+  // backend le remonte dans l'en-tête Authorization via le middleware
+  // liftTokenFromBody (routes/adminRoutes.js) avant `authenticate`.
+  const body = new Blob([JSON.stringify({ token })], { type: 'application/json' })
+  if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url, body)) {
+    return
+  }
+  // Repli : fetch keepalive (survit à la fermeture de l'onglet).
+  fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+    keepalive: true,
+  }).catch(() => {})
+}
+
+/**
  * Construit l'Error levée par `request` : le message est celui du backend
  * (data.error) et le champ `code` porte le CODE D'ERREUR stable renvoyé par
  * le backend (ex. 'barcode-not-found', 'isbn-not-found', 'search-unavailable')

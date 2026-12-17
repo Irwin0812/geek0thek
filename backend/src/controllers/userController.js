@@ -408,14 +408,46 @@ async function listUsers(req, res, next) {
 /**
  * GET /api/users/me — profil courant (compteurs de disques / BD inclus).
  * Impersonation : si la session porte la claim `impersonatedBy` (JWT délivré
- * par POST /api/admin/impersonate/:userId), le profil renvoyé est celui de la
- * CIBLE, enrichi de `impersonatedBy` ({ id, login } de l'admin d'origine) et
+ * par POST /api/admin/impersonate/:userId) ET que la session d'impersonation
+ * est encore ACTIVE en base, le profil renvoyé est celui de la CIBLE, enrichi
+ * de `impersonatedBy` ({ id, login } de l'admin d'origine) et
  * `isImpersonating: true` — c'est CET endpoint que le frontend appelle au
  * bootstrap (api.users.me) : la bannière « Impersonation en cours » s'affiche
- * donc dès le rechargement de page.
+ * donc dès le rechargement de page (refresh F5 — l'impersonation reste
+ * active). Si la session a été clôturée (fermeture d'onglet / navigateur,
+ * beacon POST /api/admin/stop-impersonate/end), le profil renvoyé est celui
+ * de l'ADMIN d'origine : le frontend purge le JWT d'impersonation.
  */
 async function getMe(req, res, next) {
   try {
+    // FERMETURE AUTOMATIQUE : si le JWT porte la claim `impersonatedBy` mais
+    // que la session d'impersonation a été clôturée côté serveur (fermeture
+    // d'onglet / navigateur), on renvoie le profil de l'ADMIN d'origine —
+    // le JWT d'impersonation est inopérant, le frontend le purge.
+    if (req.impersonatedBy && req.impersonatedBy.id) {
+      let ended = false;
+      try {
+        const { rows: open } = await query(
+          `SELECT 1 FROM impersonation_sessions
+           WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL
+           LIMIT 1`,
+          [req.impersonatedBy.id, req.user.id]
+        );
+        ended = open.length === 0;
+      } catch {
+        // Table absente (migration non jouée) : repli sur la claim seule.
+      }
+      if (ended) {
+        const { rows: adminRows } = await query(
+          'SELECT * FROM users WHERE id = $1',
+          [req.impersonatedBy.id]
+        );
+        if (adminRows[0]) {
+          return res.json({ user: mapUser(adminRows[0]) });
+        }
+      }
+    }
+
     const { rows } = await query(`${BASE_SELECT} WHERE u.id = $1`, [req.user.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Utilisateur introuvable.' });
     // Volume DB du compte courant (mêmes colonnes que la liste admin).

@@ -343,19 +343,78 @@ async function resetPassword(req, res, next) {
 }
 
 /**
+ * FERMETURE AUTOMATIQUE DE L'IMPERSONATION — résolution de l'état réel d'une
+ * session d'impersonation (claim `impersonatedBy` du JWT) face à la table
+ * `impersonation_sessions`.
+ *
+ * Le JWT d'impersonation est stocké en localStorage côté client et SURVIT à
+ * la fermeture de l'onglet / du navigateur. Pour lever proprement
+ * l'impersonation quand le navigateur disparaît (sans couper sur un simple
+ * refresh F5), le frontend envoie un beacon POST /api/admin/stop-impersonate/end
+ * (sendBeacon / fetch keepalive) UNIQUEMENT à la fermeture d'onglet : la ligne
+ * impersonation_sessions correspondante est alors clôturée (ended_by =
+ * 'tab-close').
+ *
+ * Résultat :
+ *   - 'active'  : une session d'impersonation est encore ouverte pour cette
+ *                 paire (admin, cible) — le refresh F5 passe par ici et
+ *                 l'impersonation RESTE ACTIVE (aucune clôture n'a eu lieu).
+ *   - 'ended'   : la session a été clôturée (bouton « Quitter » ou fermeture
+ *                 d'onglet) — le JWT d'impersonation est inopérant : les
+ *                 endpoints /me renvoient le profil de l'ADMIN d'origine et
+ *                 le frontend purge le JWT (clearSession).
+ *   - null      : pas de claim impersonatedBy (session normale) ou table
+ *                 absente (migration non jouée) — repli sur le comportement
+ *                 historique (claim seule), jamais de faux négatif.
+ */
+async function resolveImpersonation(req) {
+  const by = req.impersonatedBy;
+  if (!by || !by.id) return null;
+  try {
+    const { rows } = await query(
+      `SELECT 1 FROM impersonation_sessions
+       WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL
+       LIMIT 1`,
+      [by.id, req.user.id]
+    );
+    return rows.length > 0 ? 'active' : 'ended';
+  } catch {
+    // Table absente (migration non jouée) : repli sur la claim seule.
+    return null;
+  }
+}
+
+/**
  * GET /api/auth/me
  * Profil de l'utilisateur connecté (membre du middleware authenticate).
  * Impersonation : si la session porte la claim `impersonatedBy` (JWT délivré
- * par POST /api/admin/impersonate/:userId), le profil renvoyé est celui de la
- * CIBLE, enrichi de `impersonatedBy` ({ id, login } de l'admin d'origine) et
+ * par POST /api/admin/impersonate/:userId) ET que la session d'impersonation
+ * est encore ACTIVE en base, le profil renvoyé est celui de la CIBLE, enrichi
+ * de `impersonatedBy` ({ id, login } de l'admin d'origine) et
  * `isImpersonating: true` — le frontend affiche alors la bannière
  * « Impersonation en cours » avec le bouton « Quitter ».
+ * Si la session a été clôturée (fermeture d'onglet / navigateur), le profil
+ * renvoyé est celui de l'ADMIN d'origine : le frontend purge le JWT
+ * d'impersonation (cf. bootstrap de App.jsx).
  */
-function me(req, res) {
+async function me(req, res) {
   const user = publicUser(req.user);
   if (req.impersonatedBy) {
-    user.impersonatedBy = req.impersonatedBy;
-    user.isImpersonating = true;
+    const state = await resolveImpersonation(req);
+    if (state !== 'ended') {
+      user.impersonatedBy = req.impersonatedBy;
+      user.isImpersonating = true;
+    } else {
+      // Impersonation levée côté serveur (fermeture d'onglet) : on renvoie le
+      // profil de l'admin d'origine — le frontend purgera le JWT.
+      const { rows } = await query(
+        'SELECT * FROM users WHERE id = $1',
+        [req.impersonatedBy.id]
+      );
+      if (rows[0]) {
+        return res.json({ user: publicUser(rows[0]) });
+      }
+    }
   }
   return res.json({ user });
 }

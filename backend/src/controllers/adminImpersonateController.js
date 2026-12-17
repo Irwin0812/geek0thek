@@ -38,7 +38,21 @@ const { publicUser } = require('./authController');
  *       toujours admin (un compte supprimé ou rétrogradé ne peut pas être
  *       « récupéré » via ce chemin) ;
  *     - délivre un JWT NORMAL pour l'administrateur d'origine (sans claim
- *       impersonatedBy) : la session revient à l'identité de l'admin.
+ *       impersonatedBy) : la session revient à l'identité de l'admin ;
+ *     - clôture la ligne `impersonation_sessions` correspondante
+ *       (ended_by = 'manual').
+ *
+ *   POST /api/admin/stop-impersonate/end
+ *     - FERMETURE AUTOMATIQUE : appelé par le frontend via sendBeacon /
+ *       fetch(keepalive) UNIQUEMENT à la fermeture d'onglet ou du navigateur
+ *       (jamais sur un refresh — cf. frontend/src/services/api.js,
+ *       endImpersonationOnClose). Le JWT d'impersonation est stocké en
+ *       localStorage et survivrait à la fermeture : cette route le rend
+ *       inopérant en clôturant la session d'impersonation (ended_by =
+ *       'tab-close') ; au prochain /users/me, l'API renvoie le profil de
+ *       l'ADMIN d'origine (plus de bannière) et le frontend purge le JWT.
+ *     - idempotente : sans session d'impersonation active, 204 silencieux
+ *       (le beacon ne doit jamais échouer ni bloquer la fermeture).
  *
  * La liste des comptes à incarner réutilise GET /api/users (déjà bornée
  * requireAdmin dans routes/userRoutes.js) — aucun endpoint dupliqué ici.
@@ -111,6 +125,19 @@ async function impersonate(req, res, next) {
     // AUDIT : trace console (journal serveur) de l'action sensible.
     console.log(`[AUDIT] Admin ${req.user.login} impersonated ${target.login}`);
 
+    // Session d'impersonation tracée en base : sert à la FERMETURE AUTOMATIQUE
+    // (POST /stop-impersonate/end, beacon de fermeture d'onglet) et à l'audit.
+    // Échec toléré (table absente si migration non jouée) : l'impersonation
+    // elle-même reste fonctionnelle via le JWT seul.
+    try {
+      await query(
+        'INSERT INTO impersonation_sessions (admin_id, target_id) VALUES ($1, $2)',
+        [req.user.id, target.id]
+      );
+    } catch (e) {
+      console.warn('[AUDIT] Tracé impersonation_sessions impossible :', e.message);
+    }
+
     // Profil de la CIBLE enrichi des drapeaux d'impersonation — MÊME forme
     // que GET /api/users/me (cf. userController.getMe) : le frontend applique
     // ce { token, user } directement à sa session React (saveSession + setUser)
@@ -162,10 +189,75 @@ async function stopImpersonate(req, res, next) {
 
     console.log(`[AUDIT] Admin ${originalAdmin.login} stopped impersonating ${req.user.login}`);
 
+    // Clôture de la session d'impersonation tracée en base (ended_by =
+    // 'manual') — idempotent, échec toléré (table absente si migration non
+    // jouée) : le JWT normal renvoyé ci-dessus est la source de vérité.
+    try {
+      await query(
+        `UPDATE impersonation_sessions
+         SET ended_at = now(), ended_by = 'manual'
+         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL`,
+        [originalAdmin.id, req.user.id]
+      );
+    } catch (e) {
+      console.warn('[AUDIT] Clôture impersonation_sessions impossible :', e.message);
+    }
+
     return res.json({ token, user: publicUser(originalAdmin) });
   } catch (err) {
     return next(err);
   }
 }
 
-module.exports = { impersonate, stopImpersonate };
+/**
+ * POST /api/admin/stop-impersonate/end
+ * FERMETURE AUTOMATIQUE de l'impersonation à la fermeture d'onglet /
+ * navigateur. Appelée par le frontend via sendBeacon / fetch(keepalive)
+ * UNIQUEMENT quand l'onglet disparaît (pagehide + document.visibilityState
+ * === 'hidden') — JAMAIS sur un refresh (F5), une navigation interne ou
+ * l'ouverture d'un lien : cf. endImpersonationOnClose dans
+ * frontend/src/services/api.js.
+ *
+ * Le JWT d'impersonation est stocké en localStorage et survivrait à la
+ * fermeture de l'onglet : cette route rend la session d'impersonation
+ * inopérante côté serveur (clôture de la ligne impersonation_sessions,
+ * ended_by = 'tab-close'). Au prochain chargement de la page, /users/me
+ * détecte qu'aucune session d'impersonation n'est active pour ce JWT et
+ * renvoie le profil de l'ADMIN d'origine : le frontend purge alors le JWT
+ * d'impersonation (clearSession) — plus de bannière, retour à l'admin.
+ *
+ * Idempotente et silencieuse (204) : un beacon ne doit jamais échouer ni
+ * bloquer la fermeture de l'onglet.
+ */
+async function endImpersonation(req, res, next) {
+  try {
+    // Pas de session d'impersonation en cours (claim absente) : rien à faire.
+    if (!req.impersonatedBy || !req.impersonatedBy.id) {
+      return res.status(204).end();
+    }
+
+    // Clôture de la session d'impersonation active (admin + cible). Échec
+    // toléré (table absente si migration non jouée) : le beacon doit
+    // toujours répondre 204 pour ne pas bloquer la fermeture.
+    try {
+      await query(
+        `UPDATE impersonation_sessions
+         SET ended_at = now(), ended_by = 'tab-close'
+         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL`,
+        [req.impersonatedBy.id, req.user.id]
+      );
+    } catch (e) {
+      console.warn('[AUDIT] Clôture impersonation_sessions impossible :', e.message);
+    }
+
+    console.log(
+      `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ended on tab close`
+    );
+
+    return res.status(204).end();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = { impersonate, stopImpersonate, endImpersonation };
