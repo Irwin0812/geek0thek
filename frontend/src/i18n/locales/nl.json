@@ -1402,6 +1402,7 @@
     "scope_tabletop": "RPG / Bordenspellen",
     "scope_all": "Alle bibliotheken",
     "granted": "Toegang verleend aan {{name}} (er is een e-mail met bericht verzonden).",
+    "updated": "Delen bijgewerkt voor {{name}}.",
     "revoked": "Toegang ingetrokken voor {{name}}.",
     "error": "Actie mislukt: {{message}}",
     "openShared": "Bekijk de collectie van {{name}}",

@@ -138,12 +138,19 @@ export default function SharedLibraries() {
   // bibliothèques à ACCORDER ([] = révocation totale).
   const applyScopes = async (target, scopes) => {
     if (!target || target.id === me.id || busyId !== null) return
+    // État AVANT modification : un partage déjà actif (au moins une
+    // bibliothèque cochée) → la sauvegarde est une MISE À JOUR du partage
+    // existant (pas d'e-mail envoyé par le backend) ; sinon c'est une
+    // activation initiale (le backend notifie le destinataire par e-mail).
+    const wasGranted = checkedFor(target).size > 0
     setBusyId(target.id)
     try {
       await api.libraryShares.set(target.id, { scopes })
       await load()
       flash(
-        scopes.length > 0 ? 'sharedLibraries.granted' : 'sharedLibraries.revoked',
+        scopes.length === 0 ? 'sharedLibraries.revoked'
+          : wasGranted ? 'sharedLibraries.updated'
+          : 'sharedLibraries.granted',
         { name: `${target.firstName} ${target.lastName}`.trim() }
       )
     } catch (err) {

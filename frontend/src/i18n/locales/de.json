@@ -1402,6 +1402,7 @@
     "scope_tabletop": "RPG / Brettspiele",
     "scope_all": "Alle Bibliotheken",
     "granted": "Zugriff für {{name}} erteilt (eine Benachrichtigungs-E-Mail wurde gesendet).",
+    "updated": "Freigabe für {{name}} aktualisiert.",
     "revoked": "Zugriff für {{name}} entzogen.",
     "error": "Aktion fehlgeschlagen: {{message}}",
     "openShared": "Sammlung von {{name}} ansehen",

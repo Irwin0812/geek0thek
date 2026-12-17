@@ -1402,6 +1402,7 @@
     "scope_tabletop": "RPG / Board games",
     "scope_all": "All libraries",
     "granted": "Access granted to {{name}} (a notification e-mail was sent).",
+    "updated": "Share updated for {{name}}.",
     "revoked": "Access revoked for {{name}}.",
     "error": "Action failed: {{message}}",
     "openShared": "Browse {{name}}'s collection",

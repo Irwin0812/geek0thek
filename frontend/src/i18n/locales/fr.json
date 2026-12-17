@@ -1402,6 +1402,7 @@
     "scope_tabletop": "JDR / Jeux de société",
     "scope_all": "Toutes les bibliothèques",
     "granted": "Accès accordé à {{name}} (un e-mail de notification lui a été envoyé).",
+    "updated": "Partage mis à jour pour {{name}}.",
     "revoked": "Accès retiré pour {{name}}.",
     "error": "Action impossible : {{message}}",
     "openShared": "Consulter la collection de {{name}}",
