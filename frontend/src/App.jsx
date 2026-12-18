@@ -7,7 +7,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { api, clearSession, endImpersonationOnClose, getToken, jwtClaims, saveSession } from './services/api.js'
+import { api, clearImpersonationTab, clearSession, endImpersonationOnClose, getToken, jwtClaims, markImpersonationTab, saveSession } from './services/api.js'
 import Navbar from './components/Navbar.jsx'
 import ImpersonationBanner from './components/ImpersonationBanner.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
@@ -85,6 +85,11 @@ export default function App() {
         // /login (le prochain login restaurera la session admin normale).
         const jwtImpersonating = Boolean(jwtClaims(getToken())?.impersonatedBy)
         if (jwtImpersonating && !current.isImpersonating) {
+          // L'impersonation a été levée côté serveur (fermeture d'un autre
+          // onglet porteur, bouton « Quitter »…) : on purge le JWT ET
+          // l'association onglet/impersonation locale — le beacon de
+          // fermeture ne doit plus partir pour une impersonation terminée.
+          clearImpersonationTab()
           clearSession()
           setLoading(false)
           window.location.assign('/login')
@@ -167,6 +172,12 @@ export default function App() {
       // recharger les collections de la cible. Le thème de la cible s'applique
       // aussi (fidélité de l'expérience — même logique que login()).
       impersonate: ({ token, user: targetUser }) => {
+        // Association ONGLET/IMPERSONATION : l'impersonation est liée à CET
+        // onglet via sessionStorage (survit au refresh F5 du même onglet,
+        // absent dans un nouvel onglet) — c'est ce qui autorise le beacon de
+        // fermeture d'onglet UNIQUEMENT depuis l'onglet porteur. Le backend a
+        // déjà reçu le tabId (body de POST /admin/impersonate/:userId).
+        markImpersonationTab()
         // Fusion défensive : si le backend renvoyait un profil sans les
         // drapeaux d'impersonation, on les déduit du JWT courant (claim
         // `impersonatedBy`) pour que la bannière s'affiche TOUJOURS.
@@ -186,6 +197,10 @@ export default function App() {
       // impersonatedBy) : la bannière disparaît IMMÉDIATEMENT (setUser →
       // re-rendu du contexte, sans F5) et la session admin est restaurée.
       stopImpersonate: ({ token, user: adminUser }) => {
+        // Purge de l'association ONGLET/IMPERSONATION : l'impersonation est
+        // terminée (bouton « Quitter ») — le beacon de fermeture d'onglet ne
+        // doit plus partir pour elle (le backend a déjà clôturé la session).
+        clearImpersonationTab()
         // Fusion défensive : le profil de l'admin ne doit JAMAIS porter les
         // drapeaux d'impersonation (le JWT renvoyé est normal) — on les purge
         // pour que la bannière disparaisse même si un ancien état résidait.

@@ -1364,6 +1364,25 @@ const MIGRATIONS = [
          'CREATE INDEX IF NOT EXISTS idx_video_games_parent_name ON video_games(parent_name) WHERE parent_name IS NOT NULL;',
        ],
      },
+     // Sessions d'impersonation (fermeture automatique à la fermeture
+     // d'onglet / navigateur, SANS couper sur refresh) — cf.
+     // database/migrations/020_add_impersonation_sessions.sql. Une ligne est
+     // insérée par POST /api/admin/impersonate/:userId et clôturée par
+     // POST /api/admin/stop-impersonate (ended_by = 'manual') OU par
+     // POST /api/admin/stop-impersonate/end (beacon de fermeture d'onglet,
+     // ended_by = 'tab-close'). `tab_id` porte l'identifiant unique d'onglet
+     // (sessionStorage frontend) : le beacon de fermeture ne clôture QUE la
+     // session portée par CET onglet — un refresh (F5) conserve l'onglet et
+     // son tab_id, un nouvel onglet en a un autre (ou aucun). NULL = session
+     // démarrée avant l'introduction du champ (repli : fermeture par admin +
+     // cible, comportement historique).
+     {
+       name: 'impersonation_sessions.table',
+       statements: [
+         'CREATE TABLE IF NOT EXISTS impersonation_sessions (id BIGSERIAL PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, tab_id TEXT, started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, ended_by TEXT CHECK (ended_by IN (\'manual\', \'tab-close\')));',
+         'CREATE INDEX IF NOT EXISTS idx_impersonation_sessions_admin ON impersonation_sessions (admin_id) WHERE ended_at IS NULL;',
+       ],
+     },
 ];
 
 /**

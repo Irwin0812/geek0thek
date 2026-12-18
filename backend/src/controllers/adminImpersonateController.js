@@ -51,6 +51,11 @@ const { publicUser } = require('./authController');
  *       inopérant en clôturant la session d'impersonation (ended_by =
  *       'tab-close') ; au prochain /users/me, l'API renvoie le profil de
  *       l'ADMIN d'origine (plus de bannière) et le frontend purge le JWT.
+ *     - CIBLÉE PAR ONGLET : le body porte `tabId` (identifiant unique
+ *       d'onglet — sessionStorage frontend, survit au refresh F5 du même
+ *       onglet, absent dans un nouvel onglet). Seule la session d'impersonation
+ *       portée par CET onglet est clôturée ; un onglet qui ne porte pas
+ *       l'impersonation (ou un autre onglet) ne déclenche AUCUNE clôture.
  *     - idempotente : sans session d'impersonation active, 204 silencieux
  *       (le beacon ne doit jamais échouer ni bloquer la fermeture).
  *
@@ -127,12 +132,16 @@ async function impersonate(req, res, next) {
 
     // Session d'impersonation tracée en base : sert à la FERMETURE AUTOMATIQUE
     // (POST /stop-impersonate/end, beacon de fermeture d'onglet) et à l'audit.
-    // Échec toléré (table absente si migration non jouée) : l'impersonation
-    // elle-même reste fonctionnelle via le JWT seul.
+    // `tab_id` = identifiant unique d'onglet envoyé par le frontend
+    // (sessionStorage — survit au refresh F5 du même onglet, absent dans un
+    // nouvel onglet) : le beacon de fermeture ne clôture QUE la session portée
+    // par CET onglet, jamais celle d'un autre onglet. NULL = absent (repli :
+    // fermeture par admin + cible). Échec toléré (table absente si migration
+    // non jouée) : l'impersonation elle-même reste fonctionnelle via le JWT seul.
     try {
       await query(
-        'INSERT INTO impersonation_sessions (admin_id, target_id) VALUES ($1, $2)',
-        [req.user.id, target.id]
+        'INSERT INTO impersonation_sessions (admin_id, target_id, tab_id) VALUES ($1, $2, $3)',
+        [req.user.id, target.id, req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null]
       );
     } catch (e) {
       console.warn('[AUDIT] Tracé impersonation_sessions impossible :', e.message);
@@ -192,12 +201,16 @@ async function stopImpersonate(req, res, next) {
     // Clôture de la session d'impersonation tracée en base (ended_by =
     // 'manual') — idempotent, échec toléré (table absente si migration non
     // jouée) : le JWT normal renvoyé ci-dessus est la source de vérité.
+    // Le bouton « Quitter » est cliqué dans l'onglet PORTEUR de
+    // l'impersonation : on clôture la session de CET onglet (tab_id fourni)
+    // OU, à défaut, les sessions historiques sans tab_id (repli admin + cible).
     try {
       await query(
         `UPDATE impersonation_sessions
          SET ended_at = now(), ended_by = 'manual'
-         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL`,
-        [originalAdmin.id, req.user.id]
+         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL
+           AND ($3::text IS NULL OR tab_id IS NULL OR tab_id = $3)`,
+        [originalAdmin.id, req.user.id, req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null]
       );
     } catch (e) {
       console.warn('[AUDIT] Clôture impersonation_sessions impossible :', e.message);
@@ -236,23 +249,50 @@ async function endImpersonation(req, res, next) {
       return res.status(204).end();
     }
 
-    // Clôture de la session d'impersonation active (admin + cible). Échec
-    // toléré (table absente si migration non jouée) : le beacon doit
-    // toujours répondre 204 pour ne pas bloquer la fermeture.
+    // IDENTIFIANT D'ONGLET : le beacon ne clôture QUE la session d'impersonation
+    // portée par CET onglet (tab_id = sessionStorage frontend, survit au
+    // refresh F5 du même onglet, absent dans un nouvel onglet).
+    //   - tabId fourni ET session trouvée pour cet onglet : clôture de CETTE
+    //     session uniquement — les sessions des AUTRES onglets (même admin +
+    //     cible) restent actives.
+    //   - tabId fourni mais AUCUNE session pour cet onglet : l'impersonation a
+    //     déjà été levée (bouton « Quitter » d'un autre onglet, fermeture
+    //     antérieure…) — 204 silencieux, RIEN n'est clôturé : un onglet qui ne
+    //     porte pas l'impersonation ne doit jamais la couper.
+    //   - tabId ABSENT (repli : session historique sans tab_id, ou client
+    //     ancien) : clôture par admin + cible — comportement d'origine.
+    const tabId = req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null;
+    let closed = false;
     try {
-      await query(
-        `UPDATE impersonation_sessions
-         SET ended_at = now(), ended_by = 'tab-close'
-         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL`,
-        [req.impersonatedBy.id, req.user.id]
-      );
+      if (tabId) {
+        const { rows } = await query(
+          `UPDATE impersonation_sessions
+           SET ended_at = now(), ended_by = 'tab-close'
+           WHERE admin_id = $1 AND target_id = $2 AND tab_id = $3 AND ended_at IS NULL`,
+          [req.impersonatedBy.id, req.user.id, tabId]
+        );
+        closed = rows.length > 0;
+      } else {
+        const { rows } = await query(
+          `UPDATE impersonation_sessions
+           SET ended_at = now(), ended_by = 'tab-close'
+           WHERE admin_id = $1 AND target_id = $2 AND tab_id IS NULL AND ended_at IS NULL`,
+          [req.impersonatedBy.id, req.user.id]
+        );
+        closed = rows.length > 0;
+      }
     } catch (e) {
+      // Table absente (migration non jouée) : le beacon doit toujours répondre
+      // 204 pour ne pas bloquer la fermeture — repli silencieux.
       console.warn('[AUDIT] Clôture impersonation_sessions impossible :', e.message);
     }
 
-    console.log(
-      `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ended on tab close`
-    );
+    if (closed) {
+      console.log(
+        `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ended on tab close` +
+          (tabId ? ` (onglet ${tabId})` : '')
+      );
+    }
 
     return res.status(204).end();
   } catch (err) {

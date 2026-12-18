@@ -7,6 +7,9 @@
  */
 const TOKEN_KEY = 'geek0thek_token'
 const USER_KEY = 'geek0thek_user'
+// Identifiant unique d'ONGLET (sessionStorage — par onglet, pas par
+// navigateur) : associe l'impersonation à l'onglet qui la porte.
+const TAB_ID_KEY = 'geek0thek_tab_id'
 
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const getUser = () => {
@@ -23,6 +26,57 @@ export const saveSession = ({ token, user }) => {
 export const clearSession = () => {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+}
+
+/**
+ * IDENTIFIANT UNIQUE D'ONGLET — association de l'impersonation à l'onglet.
+ *
+ * sessionStorage est par ONGLET (pas par navigateur comme localStorage) :
+ *   - conservé lors d'un RELOAD du même onglet (F5 / rechargement) ;
+ *   - absent dans un NOUVEL onglet (même si le localStorage — et donc le JWT
+ *     d'impersonation — y est partagé) ;
+ *   - détruit à la FERMETURE de l'onglet ou du navigateur.
+ * C'est exactement la sémantique requise pour distinguer « cet onglet porte
+ * l'impersonation » (beacon de fermeture autorisé) d'un simple autre onglet
+ * qui partage le JWT (beacon interdit — il ne doit pas couper
+ * l'impersonation d'un autre onglet).
+ */
+export function getTabId() {
+  try {
+    let id = sessionStorage.getItem(TAB_ID_KEY)
+    if (!id) {
+      const c = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+      id = c
+      sessionStorage.setItem(TAB_ID_KEY, id)
+    }
+    return id
+  } catch {
+    // sessionStorage indisponible (navigation privée restrictive…) : pas
+    // d'identifiant — le backend replie sur la fermeture par admin + cible.
+    return null
+  }
+}
+
+/**
+ * Démarre l'impersonation depuis CET onglet : enregistre l'identifiant
+ * d'onglet courant dans sessionStorage (survit au refresh F5 du même onglet,
+ * absent dans un nouvel onglet) et le transmet au backend (body tabId) pour
+ * qu'il associe la session d'impersonation à CET onglet.
+ */
+export function markImpersonationTab() {
+  return getTabId()
+}
+
+/**
+ * Purge l'association onglet/impersonation (bouton « Quitter ») : le beacon de
+ * fermeture d'onglet ne doit plus partir pour cette impersonation.
+ */
+export function clearImpersonationTab() {
+  try {
+    sessionStorage.removeItem(TAB_ID_KEY)
+  } catch { /* sessionStorage indisponible — sans effet */ }
 }
 
 /**
@@ -43,13 +97,24 @@ export const clearSession = () => {
  *     (ended_by = 'tab-close') et le prochain /users/me renverra le profil de
  *     l'admin d'origine (le JWT d'impersonation est alors purgé par App.jsx).
  *
+ * Association à l'ONGLET (sessionStorage) :
+ *   - L'impersonation est associée à un identifiant unique d'onglet
+ *     (getTabId / markImpersonationTab — sessionStorage, par onglet) :
+ *     conservé lors d'un reload du même onglet (F5), absent dans un nouvel
+ *     onglet, détruit à la fermeture. Le backend l'enregistre en base
+ *     (impersonation_sessions.tab_id) au démarrage de l'impersonation.
+ *   - Le beacon ne part QUE si CET onglet porte l'association : un autre
+ *     onglet qui partage le JWT d'impersonation (localStorage) ne la coupe
+ *     JAMAIS en se fermant — et le backend ne clôture que la session dont
+ *     tab_id correspond à l'onglet qui s'est fermé.
+ *
  * Faux positifs évités :
  *   - Navigation interne (React Router) : aucun `pagehide` — jamais appelé.
  *   - Ouverture d'un lien dans un NOUVEL onglet (target=_blank) : l'onglet
  *     courant reste visible (`visibilityState !== 'hidden') — jamais appelé.
- *   - Plusieurs onglets du navigateur : chaque onglet porte sa propre session
- *     localStorage ; le beacon ne clôture que la session d'impersonation de
- *     CET onglet (admin + cible du JWT envoyé), pas celle des autres.
+ *   - Plusieurs onglets du navigateur : le JWT est partagé (localStorage)
+ *     mais l'association onglet/impersonation est par onglet (sessionStorage)
+ *     — la fermeture d'un onglet ne clôture que la session qu'il porte.
  *   - `visibilitychange` seul est insuffisant (onglet masqué ≠ fermé) : on
  *     n'utilise QUE `pagehide` + `visibilityState === 'hidden'`, qui est le
  *     signal fiable de disparition de l'onglet (fermeture, crash navigateur).
@@ -79,13 +144,22 @@ export function endImpersonationOnClose() {
   const claims = jwtClaims(token)
   if (!claims || !claims.impersonatedBy) return
 
+  // ONGLET PORTEUR : le beacon ne doit partir QUE si CET onglet est bien
+  // l'onglet qui a démarré l'impersonation (sessionStorage — présent ici car
+  // conservé au refresh F5, absent dans un autre onglet). Un autre onglet qui
+  // partage le JWT d'impersonation (localStorage) ne porte PAS l'association :
+  // sa fermeture ne doit JAMAIS couper l'impersonation de l'autre onglet.
+  const tabId = getTabId()
+  if (!tabId) return
+
   const url = '/api/admin/stop-impersonate/end'
   // sendBeacon : conçu pour les fermetures d'onglet (envoi garanti même si la
   // page est déjà en cours de destruction). Il ne peut PAS porter d'en-têtes
-  // personnalisés : le JWT est transmis dans le body JSON ({ token }) — le
-  // backend le remonte dans l'en-tête Authorization via le middleware
-  // liftTokenFromBody (routes/adminRoutes.js) avant `authenticate`.
-  const body = new Blob([JSON.stringify({ token })], { type: 'application/json' })
+  // personnalisés : le JWT est transmis dans le body JSON ({ token, tabId })
+  // — le backend le remonte dans l'en-tête Authorization via le middleware
+  // liftTokenFromBody (routes/adminRoutes.js) avant `authenticate`, et
+  // clôture UNIQUEMENT la session d'impersonation de CET onglet (tab_id).
+  const body = new Blob([JSON.stringify({ token, tabId })], { type: 'application/json' })
   if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url, body)) {
     return
   }
@@ -93,7 +167,7 @@ export function endImpersonationOnClose() {
   fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, tabId }),
     keepalive: true,
   }).catch(() => {})
 }
@@ -234,11 +308,16 @@ export const api = {
   // sub = id de la CIBLE. Le frontend applique ce jeton à la session
   // (saveSession) puis recharge les collections de la cible.
   admin: {
-    impersonate: (userId) => request(`/admin/impersonate/${userId}`, { method: 'POST' }),
+    // Body { tabId } : identifiant unique d'onglet (sessionStorage) — le
+    // backend associe la session d'impersonation à CET onglet (colonne
+    // tab_id) pour que le beacon de fermeture ne la clôture QUE depuis ici.
+    impersonate: (userId) => request(`/admin/impersonate/${userId}`, { method: 'POST', body: { tabId: getTabId() } }),
     // Met fin à l'impersonation en cours : le backend revérifie que l'admin
     // d'origine existe encore et est toujours admin, puis renvoie { token,
-    // user } avec un JWT NORMAL pour cet administrateur.
-    stopImpersonate: () => request('/admin/stop-impersonate', { method: 'POST' }),
+    // user } avec un JWT NORMAL pour cet administrateur. Body { tabId } :
+    // clôture de la session d'impersonation de CET onglet (repli admin +
+    // cible si session historique sans tab_id).
+    stopImpersonate: () => request('/admin/stop-impersonate', { method: 'POST', body: { tabId: getTabId() } }),
   },
 
   // --- Partage de bibliothèque (accès en consultation, lecture seule) ---
