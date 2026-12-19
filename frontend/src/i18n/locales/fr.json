@@ -1328,7 +1328,7 @@
     "jukebox": "Carte à jouer"
   },
   "auth": {
-    "tagline": "Votre médiathèque de collection (Disques, BD…), en local et en dark mode.",
+    "tagline": "Votre médiathèque de collections (Disques, BD…), en local et en dark mode.",
     "identifierOrEmail": "Identifiant ou e-mail",
     "password": "Mot de passe",
     "login": "Se connecter",

@@ -951,15 +951,6 @@ async function listAllUsers(req, res, next) {
 // « all » (toutes les bibliothèques, rétroc. partages existants). Ordre canonique
 // d'affichage (onglets / badges) : vinyls, comics, books, movies, games, tabletop.
 const SHARE_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop', 'all'];
-const SCOPE_LABELS = {
-  vinyls: 'disques',
-  comics: 'BD',
-  books: 'livres / magazines',
-  movies: 'films / séries',
-  games: 'jeux vidéo',
-  tabletop: 'JDR / jeux de société',
-  all: 'toutes les bibliothèques',
-};
 
 /** Construit le DTO d'un partage à partir d'une ligne jointe (ls.* + u.*). */
 function shareDto(row) {
@@ -1073,7 +1064,6 @@ async function createLibraryShare(req, res, next) {
       // Lien GÉNÉRIQUE de la collection partagée (/shared/:ownerUserId) :
       // aucun jeton / identifiant de l'émetteur n'est transmis au destinataire.
       ownerId: owner.id,
-      scope: SCOPE_LABELS[scope],
     }).catch(() => {});
 
     return res.status(201).json({
@@ -1168,16 +1158,11 @@ async function setLibraryShares(req, res, next) {
 
     // E-mail n°2 UNIQUE — uniquement à la transition « aucun → accordé ».
     if (!hadAccess && finalScopes.length > 0) {
-      const label =
-        finalScopes.length === 1 && finalScopes[0] === 'all'
-          ? SCOPE_LABELS.all
-          : finalScopes.map((s) => SCOPE_LABELS[s]).join(', ');
       emailService.notifyLibraryShared({
         to: recipient.email,
         recipientName: recipient.first_name,
         ownerName: `${owner.first_name} ${owner.last_name}`.trim(),
         ownerId: owner.id,
-        scope: label,
       }).catch(() => {});
     }
 

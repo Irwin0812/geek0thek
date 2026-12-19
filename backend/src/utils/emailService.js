@@ -128,7 +128,7 @@ function layout(title, bodyHtml) {
           </td>
           <td align="left" valign="middle">
             <span style="font-size:20px;font-weight:bold;color:#f8fafc;line-height:20px;">Geek0thek</span><br>
-            <span style="font-size:12px;color:#94a3b8;line-height:16px;">Médiathèque de collection</span>
+            <span style="font-size:12px;color:#94a3b8;line-height:16px;">Médiathèque de collections</span>
           </td>
         </tr>
       </table>`
@@ -233,9 +233,8 @@ function notifyAccountCreated({ to, firstName, lastName, login, password }) {
  * @param {string} [p.recipientName] nom du destinataire (pour la salutation)
  * @param {string} p.ownerName       nom du propriétaire qui ouvre l'accès
  * @param {number} p.ownerId         id du propriétaire de la collection partagée
- * @param {string} p.scope           « disques » | « BD » | « disques et BD »
  */
-function notifyLibraryShared({ to, recipientName, ownerName, ownerId, scope }) {
+function notifyLibraryShared({ to, recipientName, ownerName, ownerId }) {
   const prenom = escapeHtml(recipientName || '');
   const salutation = prenom ? `Bonjour ${prenom}` : 'Bonjour';
   // SÉCURITÉ — ISOLATION DES SESSIONS : le lien envoyé au DESTINATAIRE est une
@@ -247,16 +246,16 @@ function notifyLibraryShared({ to, recipientName, ownerName, ownerId, scope }) {
   const sharedUrl = `${appBaseUrl()}/shared/${Number(ownerId) || ''}`;
   const body = `
     <p>${salutation},</p>
-    <p><strong>${escapeHtml(ownerName)}</strong> vous a ouvert l'accès en consultation à sa collection de <strong>${escapeHtml(scope)}</strong>.</p>
-    <p>Vous pouvez désormais consulter cette bibliothèque sur ${appLink('Geek0thek', sharedUrl)}.</p>`;
+    <p><strong>${escapeHtml(ownerName)}</strong> vous a ouvert l'accès en consultation à ses collections.</p>
+    <p>Vous pouvez désormais consulter ses bibliothèques sur ${appLink('Geek0thek', sharedUrl)}.</p>`;
   return sendMail({
     to,
     subject: `Accès en consultation à la bibliothèque de ${ownerName}`,
     html: layout('Nouvel accès en consultation', body),
     text:
       `${salutation},\n\n` +
-      `${ownerName} vous a ouvert l'accès en consultation à sa collection de ${scope}.\n` +
-      `Vous pouvez désormais consulter cette bibliothèque sur ${sharedUrl}.\n`,
+      `${ownerName} vous a ouvert l'accès en consultation à ses collections.\n` +
+      `Vous pouvez désormais consulter ses bibliothèques sur ${sharedUrl}.\n`,
   });
 }
 
