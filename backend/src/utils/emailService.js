@@ -91,10 +91,49 @@ async function sendMail({ to, subject, html, text }) {
 }
 
 // ------------------------------------------------------------
-// Gabarit HTML minimal (en-tête + corps + pied) — cohérent avec le ton
-// de l'application (français). Aucune dépendance externe.
+// Gabarit HTML d'e-mail (en-tête de marque + corps + pied) — cohérent avec
+// le ton de l'application (français). Compatible Gmail / Outlook / Apple Mail :
+//   - styles 100 % inline (aucune <style>, aucun CSS externe),
+//   - tables de mise en page (pas de flexbox / grid),
+//   - dimensions explicites width/height sur les images,
+//   - texte alternatif alt sur chaque image,
+//   - palette sombre lisible en thème clair ET sombre du client mail.
 // ------------------------------------------------------------
+
+/**
+ * URL publique absolue du logo Geek0thek (en-tête des e-mails).
+ * Servie par le FRONTEND (dossier public/ copié dans dist/ au build, nginx) :
+ *   défaut : <APP_URL>/img/logo-email.png  (ex. https://thek.igerarts.be/img/logo-email.png)
+ * Surcharge possible via EMAIL_LOGO_URL (cf. config/env.js).
+ * Renvoie '' si aucune URL publique n'est déterminable : l'en-tête retombe
+ * alors sur le libellé texte « Geek0thek » (jamais d'image cassée).
+ */
+function logoUrl() {
+  if (env.emailLogoUrl) return env.emailLogoUrl;
+  const base = appBaseUrl();
+  return base ? `${base}/img/logo-email.png` : '';
+}
+
 function layout(title, bodyHtml) {
+  // En-tête de marque : logo (96×96, fond navy du logo lui-même → lisible en
+  // thème clair comme sombre) + nom « Geek0thek ». Si l'URL du logo est
+  // indisponible, simple libellé texte (repli propre, aucune image cassée).
+  const logo = logoUrl();
+  const headerInner = logo
+    ? `<table role="presentation" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="padding:0 14px 0 0;vertical-align:middle;">
+            <img src="${escapeHtml(logo)}" width="48" height="48" alt="Geek0thek"
+                 style="display:block;width:48px;height:48px;border-radius:10px;border:0;outline:none;text-decoration:none;">
+          </td>
+          <td align="left" valign="middle">
+            <span style="font-size:20px;font-weight:bold;color:#f8fafc;line-height:20px;">Geek0thek</span><br>
+            <span style="font-size:12px;color:#94a3b8;line-height:16px;">Médiathèque de collection</span>
+          </td>
+        </tr>
+      </table>`
+    : `<span style="font-size:20px;font-weight:bold;color:#f8fafc;">Geek0thek</span>`;
+
   return `<!doctype html>
 <html lang="fr">
   <body style="margin:0;padding:0;background:#0f172a;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;">
@@ -102,14 +141,14 @@ function layout(title, bodyHtml) {
       <tr><td align="center">
         <table role="presentation" width="560" cellpadding="0" cellspacing="0"
                style="max-width:560px;width:100%;background:#1e293b;border-radius:12px;overflow:hidden;">
-          <tr><td style="background:#334155;padding:18px 24px;">
-            <span style="font-size:18px;font-weight:bold;color:#f8fafc;">Geek0thek</span>
+          <tr><td align="center" style="background:#334155;padding:18px 24px;">
+            ${headerInner}
           </td></tr>
           <tr><td style="padding:24px;">
             <h1 style="margin:0 0 16px;font-size:20px;color:#f8fafc;">${title}</h1>
             ${bodyHtml}
           </td></tr>
-          <tr><td style="background:#0b1220;padding:14px 24px;font-size:12px;color:#94a3b8;">
+          <tr><td align="center" style="background:#0b1220;padding:14px 24px;font-size:12px;color:#94a3b8;">
             Ce message a été envoyé automatiquement par Geek0thek.
           </td></tr>
         </table>

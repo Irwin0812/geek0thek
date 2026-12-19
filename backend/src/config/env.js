@@ -92,6 +92,15 @@ const env = {
       : process.env.SMTP_SECURE === 'true',
   },
 
+  // ------------------------------------------------------------
+  // Logo des e-mails — en-tête visuel de marque (cf. utils/emailService.js).
+  // URL PUBLIQUE ABSOLUE (https://…) sans authentification, servie par le
+  // frontend (dossier public/ copié dans dist/ au build, nginx) :
+  //   défaut : <APP_URL>/img/logo-email.png
+  // Surcharge possible via EMAIL_LOGO_URL (ex. CDN dédié).
+  // ------------------------------------------------------------
+  emailLogoUrl: process.env.EMAIL_LOGO_URL || '',
+
   // Stockage local des jaquettes (volume Docker ./uploads -> /app/uploads)
   uploadDir: process.env.UPLOAD_DIR
     ? path.resolve(process.env.UPLOAD_DIR)

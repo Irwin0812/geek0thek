@@ -139,6 +139,10 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       # URL publique de l'application (liens cliquables des e-mails).
       APP_URL: ${APP_URL:-http://your_vm_ip_adress}
+      # Logo des e-mails (en-tête de marque) : URL publique absolue servie par
+      # le frontend (public/img/logo-email.png). Vide par défaut -> dérivée de
+      # APP_URL (<APP_URL>/img/logo-email.png). Surcharge optionnelle.
+      EMAIL_LOGO_URL: ${EMAIL_LOGO_URL:-}
     volumes:
       # Jaquettes : stockage local sur le disque de la VM hôte
       - ./uploads:/app/uploads
