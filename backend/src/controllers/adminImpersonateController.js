@@ -136,11 +136,16 @@ async function impersonate(req, res, next) {
     // (sessionStorage — survit au refresh F5 du même onglet, absent dans un
     // nouvel onglet) : le beacon de fermeture ne clôture QUE la session portée
     // par CET onglet, jamais celle d'un autre onglet. NULL = absent (repli :
-    // fermeture par admin + cible). Échec toléré (table absente si migration
-    // non jouée) : l'impersonation elle-même reste fonctionnelle via le JWT seul.
+    // fermeture par admin + cible). `expires_at` = LEASE courte durée (90 s)
+    // renouvelé par le heartbeat des onglets ouverts (POST /stop-impersonate/
+    // heartbeat) : si le navigateur CRASHE sans beacon, le lease expire et /me
+    // considère l'impersonation comme levée — un crash ne peut plus la laisser
+    // bloquée indéfiniment. Échec toléré (table absente si migration non
+    // jouée) : l'impersonation elle-même reste fonctionnelle via le JWT seul.
     try {
       await query(
-        'INSERT INTO impersonation_sessions (admin_id, target_id, tab_id) VALUES ($1, $2, $3)',
+        `INSERT INTO impersonation_sessions (admin_id, target_id, tab_id, expires_at, last_seen_at)
+         VALUES ($1, $2, $3, now() + interval '90 seconds', now())`,
         [req.user.id, target.id, req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null]
       );
     } catch (e) {
@@ -223,13 +228,23 @@ async function stopImpersonate(req, res, next) {
 }
 
 /**
+ * FENÊTRE DE GRÂCE SERVEUR (3 s) : le beacon de fermeture ne clôture PAS
+ * immédiatement — il pose `ending_at = now() + 3 s`. Un F5 recharge l'onglet
+ * en < 3 s et son takeover/heartbeat ANNULE la fermeture (ending_at = NULL) ;
+ * idem pour un nouvel onglet qui prend la main. Si aucun heartbeat/takeover ne
+ * répond dans la fenêtre, /me considère la session comme close. C'est ce
+ * mécanisme (et non un timer client) qui absorbe le F5 et l'ouverture d'un
+ * nouvel onglet : il fonctionne même si le beacon arrive APRÈS le rechargement.
+ */
+const GRACE_WINDOW_SQL = "interval '3 seconds'";
+
+/**
  * POST /api/admin/stop-impersonate/end
  * FERMETURE AUTOMATIQUE de l'impersonation à la fermeture d'onglet /
  * navigateur. Appelée par le frontend via sendBeacon / fetch(keepalive)
- * UNIQUEMENT quand l'onglet disparaît (pagehide + document.visibilityState
- * === 'hidden') — JAMAIS sur un refresh (F5), une navigation interne ou
- * l'ouverture d'un lien : cf. endImpersonationOnClose dans
- * frontend/src/services/api.js.
+ * UNIQUEMENT quand l'onglet disparaît VRAIMENT (pagehide !persisted /
+ * beforeunload) — jamais sur une navigation interne : cf.
+ * stopImpersonationTracking dans frontend/src/services/impersonationTabs.js.
  *
  * Le JWT d'impersonation est stocké en localStorage et survivrait à la
  * fermeture de l'onglet : cette route rend la session d'impersonation
@@ -238,6 +253,17 @@ async function stopImpersonate(req, res, next) {
  * détecte qu'aucune session d'impersonation n'est active pour ce JWT et
  * renvoie le profil de l'ADMIN d'origine : le frontend purge alors le JWT
  * d'impersonation (clearSession) — plus de bannière, retour à l'admin.
+ *
+ * CIBLÉE PAR ONGLET : le body porte `tabId` (identifiant unique d'onglet —
+ * sessionStorage frontend, survit au refresh F5 du même onglet, absent dans un
+ * nouvel onglet). Seule la session d'impersonation portée par CET onglet est
+ * concernée ; un onglet qui ne porte pas l'impersonation (ou un autre onglet)
+ * ne déclenche AUCUNE clôture.
+ *
+ * FENÊTRE DE GRÂCE : `last=true` (fermeture réelle) → `ending_at = now() + 3 s`
+ * au lieu de la clôture immédiate — un F5 ou un nouvel onglet qui prend la
+ * main (takeover/heartbeat) annule la fermeture dans la fenêtre. Sans `last`
+ * (repli client ancien) : clôture immédiate, comportement historique.
  *
  * Idempotente et silencieuse (204) : un beacon ne doit jamais échouer ni
  * bloquer la fermeture de l'onglet.
@@ -249,30 +275,42 @@ async function endImpersonation(req, res, next) {
       return res.status(204).end();
     }
 
-    // IDENTIFIANT D'ONGLET : le beacon ne clôture QUE la session d'impersonation
-    // portée par CET onglet (tab_id = sessionStorage frontend, survit au
-    // refresh F5 du même onglet, absent dans un nouvel onglet).
-    //   - tabId fourni ET session trouvée pour cet onglet : clôture de CETTE
-    //     session uniquement — les sessions des AUTRES onglets (même admin +
-    //     cible) restent actives.
-    //   - tabId fourni mais AUCUNE session pour cet onglet : l'impersonation a
-    //     déjà été levée (bouton « Quitter » d'un autre onglet, fermeture
-    //     antérieure…) — 204 silencieux, RIEN n'est clôturé : un onglet qui ne
-    //     porte pas l'impersonation ne doit jamais la couper.
-    //   - tabId ABSENT (repli : session historique sans tab_id, ou client
-    //     ancien) : clôture par admin + cible — comportement d'origine.
-    const tabId = req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null;
+    const body = req.body || {};
+    const tabId = body.tabId ? String(body.tabId).slice(0, 64) : null;
+    const last = Boolean(body.last);
+    // Horodatage du beacon (côté serveur) : la fenêtre de grâce n'est posée QUE
+    // si aucun onglet n'a répondu APRÈS cet instant (last_seen_at < sentAt) —
+    // neutralise la course « F5 : le beacon du document précédent arrive après
+    // le rechargement » (le takeover/heartbeat du document rechargé a déjà
+    // avancé last_seen_at au-delà de sentAt → pas de fenêtre posée).
+    const sentAt = new Date();
     let closed = false;
     try {
       if (tabId) {
-        const { rows } = await query(
-          `UPDATE impersonation_sessions
-           SET ended_at = now(), ended_by = 'tab-close'
-           WHERE admin_id = $1 AND target_id = $2 AND tab_id = $3 AND ended_at IS NULL`,
-          [req.impersonatedBy.id, req.user.id, tabId]
-        );
-        closed = rows.length > 0;
+        if (last) {
+          // FERMETURE EN ATTENTE : fenêtre de grâce — annulée par le premier
+          // heartbeat/takeover du document rechargé (F5) ou d'un nouvel onglet.
+          const { rows } = await query(
+            `UPDATE impersonation_sessions
+             SET ending_at = now() + ${GRACE_WINDOW_SQL}
+             WHERE admin_id = $1 AND target_id = $2 AND tab_id = $3
+               AND ended_at IS NULL AND ending_at IS NULL
+               AND (last_seen_at IS NULL OR last_seen_at < $4)`,
+            [req.impersonatedBy.id, req.user.id, tabId, sentAt]
+          );
+          closed = rows.length > 0;
+        } else {
+          const { rows } = await query(
+            `UPDATE impersonation_sessions
+             SET ended_at = now(), ended_by = 'tab-close'
+             WHERE admin_id = $1 AND target_id = $2 AND tab_id = $3 AND ended_at IS NULL`,
+            [req.impersonatedBy.id, req.user.id, tabId]
+          );
+          closed = rows.length > 0;
+        }
       } else {
+        // Repli : session historique sans tab_id (ou client ancien) — clôture
+        // par admin + cible, comportement d'origine.
         const { rows } = await query(
           `UPDATE impersonation_sessions
            SET ended_at = now(), ended_by = 'tab-close'
@@ -289,7 +327,8 @@ async function endImpersonation(req, res, next) {
 
     if (closed) {
       console.log(
-        `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ended on tab close` +
+        `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ` +
+          (last ? 'closing on tab close (fenêtre de grâce 3 s)' : 'ended on tab close') +
           (tabId ? ` (onglet ${tabId})` : '')
       );
     }
@@ -300,4 +339,107 @@ async function endImpersonation(req, res, next) {
   }
 }
 
-module.exports = { impersonate, stopImpersonate, endImpersonation };
+/**
+ * POST /api/admin/stop-impersonate/heartbeat
+ * HEBARTBEAT D'ONGLET — appelé par chaque onglet qui porte l'impersonation au
+ * chargement / F5 puis toutes les 30 s (fetch keepalive, cf.
+ * startImpersonationTracking dans frontend/src/services/impersonationTabs.js).
+ *
+ * Effets (idempotents) sur la session d'impersonation de CET onglet :
+ *   - renouvelle le LEASE `expires_at = now() + 90 s` : si le navigateur
+ *     CRASHE sans beacon, plus aucun heartbeat n'arrive, le lease expire et
+ *     /me considère l'impersonation comme levée — un crash ne peut plus la
+ *     laisser bloquée indéfiniment ;
+ *   - ANNULE toute fermeture en attente (`ending_at = NULL`) : c'est ce qui
+ *     absorbe un F5 (le beacon du document précédent arrive parfois après le
+ *     rechargement) et la reprise de main d'un nouvel onglet.
+ *
+ * CIBLÉE PAR ONGLET : seule la session dont tab_id correspond à l'onglet qui
+ * heartbeat est touchée — un onglet qui ne porte pas l'impersonation n'a
+ * AUCUN effet. Idempotente et silencieuse (204) : un heartbeat ne doit jamais
+ * échouer ni bloquer la page.
+ */
+async function heartbeatImpersonation(req, res, next) {
+  try {
+    if (!req.impersonatedBy || !req.impersonatedBy.id) {
+      return res.status(204).end();
+    }
+    const tabId = req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null;
+    if (!tabId) {
+      // Repli historique (session sans tab_id) : on renouvelle quand même le
+      // lease par admin + cible — jamais de faux négatif.
+      try {
+        await query(
+          `UPDATE impersonation_sessions
+           SET expires_at = now() + interval '90 seconds', ending_at = NULL, last_seen_at = now()
+           WHERE admin_id = $1 AND target_id = $2 AND tab_id IS NULL AND ended_at IS NULL`,
+          [req.impersonatedBy.id, req.user.id]
+        );
+      } catch (e) {
+        console.warn('[AUDIT] Heartbeat impersonation_sessions impossible :', e.message);
+      }
+      return res.status(204).end();
+    }
+    try {
+      await query(
+        `UPDATE impersonation_sessions
+         SET expires_at = now() + interval '90 seconds', ending_at = NULL, last_seen_at = now()
+         WHERE admin_id = $1 AND target_id = $2 AND tab_id = $3 AND ended_at IS NULL`,
+        [req.impersonatedBy.id, req.user.id, tabId]
+      );
+    } catch (e) {
+      console.warn('[AUDIT] Heartbeat impersonation_sessions impossible :', e.message);
+    }
+    return res.status(204).end();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/admin/stop-impersonate/takeover
+ * REPRISE DE MAIN — appelé par un onglet qui DÉCOUVRE une impersonation active
+ * qu'il ne porte pas encore en base :
+ *   - NOUVEL ONGLET sur la même origine : le JWT d'impersonation est partagé
+ *     (localStorage) mais le tab_id de la session en base est celui du 1er
+ *     onglet ; sans reprise, la fermeture ULTIME (le beacon du dernier onglet
+ *     restant) ne ciblerait plus la session ;
+ *   - DERNIER SURVIVANT après la fermeture d'un autre onglet (BroadcastChannel
+ *     « tab-left ») : même besoin.
+ *
+ * Effets (idempotents) :
+ *   - ré-association de la session au tabId courant (UPDATE tab_id) — la
+ *     session reste ACTIVE (ended_at inchangé) ;
+ *   - annulation de toute fermeture en attente (`ending_at = NULL`) : un F5 ou
+ *     une reprise dans la fenêtre de grâce sauve l'impersonation.
+ *
+ * CIBLÉE PAR ONGLET : seule la session de CETTE paire (admin, cible) est
+ * touchée — jamais celle d'un autre admin/cible. Idempotente et silencieuse
+ * (204).
+ */
+async function takeoverImpersonation(req, res, next) {
+  try {
+    if (!req.impersonatedBy || !req.impersonatedBy.id) {
+      return res.status(204).end();
+    }
+    const tabId = req.body && req.body.tabId ? String(req.body.tabId).slice(0, 64) : null;
+    if (!tabId) {
+      return res.status(204).end();
+    }
+    try {
+      await query(
+        `UPDATE impersonation_sessions
+         SET tab_id = $3, ending_at = NULL, expires_at = now() + interval '90 seconds', last_seen_at = now()
+         WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL`,
+        [req.impersonatedBy.id, req.user.id, tabId]
+      );
+    } catch (e) {
+      console.warn('[AUDIT] Takeover impersonation_sessions impossible :', e.message);
+    }
+    return res.status(204).end();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = { impersonate, stopImpersonate, endImpersonation, heartbeatImpersonation, takeoverImpersonation };

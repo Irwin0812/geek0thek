@@ -1381,6 +1381,30 @@ const MIGRATIONS = [
        statements: [
          'CREATE TABLE IF NOT EXISTS impersonation_sessions (id BIGSERIAL PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, tab_id TEXT, started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, ended_by TEXT CHECK (ended_by IN (\'manual\', \'tab-close\')));',
          'CREATE INDEX IF NOT EXISTS idx_impersonation_sessions_admin ON impersonation_sessions (admin_id) WHERE ended_at IS NULL;',
+         // LEASE D'IMPERSONATION (expires_at) - cf.
+         // database/migrations/021_add_impersonation_lease.sql. Chaque session
+         // d'impersonation active porte un lease courte duree (90 s) renouvele
+         // par le heartbeat des onglets ouverts (POST /stop-impersonate/heartbeat,
+         // keepalive). Si le navigateur CRASHE sans beacon de fermeture, le
+         // lease expire : /me considere alors l'impersonation comme levee - un
+         // crash ne peut plus laisser l'impersonation bloquee indefiniment.
+         // NULL = session demarree avant l'introduction du champ (jamais
+         // expiree, comportement historique).
+         'ALTER TABLE impersonation_sessions ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;',
+         // ending_at : FERMETURE EN ATTENTE (fenetre de grace serveur, 3 s).
+         // Le beacon de fermeture (POST /stop-impersonate/end, last=true) ne
+         // cloture PAS immediatement : il pose ending_at = now() + 3 s. Un F5
+         // recharge l'onglet en < 3 s et son takeover/heartbeat ANNULE la
+         // fermeture (ending_at = NULL) - c'est le delai de grace qui absorbe
+         // le F5 et l'ouverture d'un nouvel onglet. Si aucun onglet ne
+         // repond dans la fenetre, /me considere la session comme close.
+         'ALTER TABLE impersonation_sessions ADD COLUMN IF NOT EXISTS ending_at TIMESTAMPTZ;',
+         // last_seen_at : derniere presence d'un onglet (heartbeat/takeover).
+         // Le beacon de fermeture ne pose la fenetre de grace QUE si aucun
+         // onglet n'a repondu APRES l'envoi du beacon (last_seen_at < sentAt)
+         // - neutralise la course F5 (beacon du document precedent arrive
+         // apres le rechargement).
+         'ALTER TABLE impersonation_sessions ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;',
        ],
      },
 ];

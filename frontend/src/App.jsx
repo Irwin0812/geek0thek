@@ -7,7 +7,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { api, clearImpersonationTab, clearSession, endImpersonationOnClose, getToken, jwtClaims, markImpersonationTab, saveSession } from './services/api.js'
+import { api, clearImpersonationTracking, clearSession, getToken, jwtClaims, saveSession, startImpersonationTracking, stopImpersonationTracking } from './services/api.js'
 import Navbar from './components/Navbar.jsx'
 import ImpersonationBanner from './components/ImpersonationBanner.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
@@ -85,11 +85,12 @@ export default function App() {
         // /login (le prochain login restaurera la session admin normale).
         const jwtImpersonating = Boolean(jwtClaims(getToken())?.impersonatedBy)
         if (jwtImpersonating && !current.isImpersonating) {
-          // L'impersonation a été levée côté serveur (fermeture d'un autre
-          // onglet porteur, bouton « Quitter »…) : on purge le JWT ET
-          // l'association onglet/impersonation locale — le beacon de
-          // fermeture ne doit plus partir pour une impersonation terminée.
-          clearImpersonationTab()
+          // L'impersonation a été levée côté serveur (fermeture d'onglet /
+          // navigateur — beacon + fenêtre de grâce, ou expiration du lease
+          // après un crash) : on purge le JWT ET le registre multi-onglets
+          // local — le beacon de fermeture ne doit plus partir pour une
+          // impersonation terminée.
+          clearImpersonationTracking()
           clearSession()
           setLoading(false)
           window.location.assign('/login')
@@ -101,6 +102,16 @@ export default function App() {
         switchTheme(current.theme)
         saveSession({ token: getToken(), user: current })
         setUser(current)
+        // IMPERSONATION ACTIVE : démarrage du suivi MULTI-ONGLETS (registre
+        // localStorage partagé entre onglets de la même origine +
+        // BroadcastChannel + heartbeat/lease backend). F5 : le même tabId
+        // ré-enregistre sa présence — l'impersonation RESTE ACTIVE. Nouvel
+        // onglet : il détecte l'impersonation et prend la main (takeover) —
+        // l'impersonation RESTE ACTIVE. Fermeture réelle : beacon + fenêtre de
+        // grâce serveur. Cf. services/impersonationTabs.js.
+        if (current.isImpersonating) {
+          startImpersonationTracking(getToken())
+        }
       } catch {
         // session invalide -> déjà purgée par le service api
       } finally {
@@ -110,20 +121,28 @@ export default function App() {
     bootstrap()
 
     // FERMETURE AUTOMATIQUE DE L'IMPERSONATION À LA FERMETURE D'ONGLET /
-    // NAVIGATEUR (SANS couper sur refresh) : `pagehide` + visibilityState
-    // 'hidden' = l'onglet disparaît (fermeture d'onglet ou du navigateur).
-    // Un refresh (F5) ne déclenche PAS ce beacon (l'onglet reste ouvert,
-    // pagehide est suivi de pageshow) : l'impersonation y survit. Les
-    // navigations internes (React Router) et l'ouverture d'un lien dans un
-    // nouvel onglet n'émettent pas non plus ce signal. Cf.
-    // endImpersonationOnClose dans services/api.js.
-    const onPageHide = () => {
-      if (document.visibilityState === 'hidden') {
-        endImpersonationOnClose()
+    // NAVIGATEUR (SANS couper sur refresh) : `pagehide` avec persisted=false
+    // (+ repli beforeunload) = l'onglet disparaît VRAIMENT (fermeture d'onglet
+    // ou du navigateur). Un refresh (F5) ne déclenche PAS ce chemin de façon
+    // durable : le document rechargé ré-enregistre le même tabId et son
+    // takeover/heartbeat annule la fermeture en attente côté serveur (fenêtre
+    // de grâce ending_at = 3 s). Les navigations internes (React Router) et
+    // l'ouverture d'un lien dans un nouvel onglet n'émettent pas non plus ce
+    // signal. Cf. stopImpersonationTracking dans services/impersonationTabs.js.
+    const onPageHide = (event) => {
+      if (!event.persisted && document.visibilityState === 'hidden') {
+        stopImpersonationTracking()
       }
     }
+    const onBeforeUnload = () => {
+      stopImpersonationTracking()
+    }
     window.addEventListener('pagehide', onPageHide)
-    return () => window.removeEventListener('pagehide', onPageHide)
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    }
   }, [])
 
   const auth = useMemo(
@@ -172,12 +191,13 @@ export default function App() {
       // recharger les collections de la cible. Le thème de la cible s'applique
       // aussi (fidélité de l'expérience — même logique que login()).
       impersonate: ({ token, user: targetUser }) => {
-        // Association ONGLET/IMPERSONATION : l'impersonation est liée à CET
-        // onglet via sessionStorage (survit au refresh F5 du même onglet,
-        // absent dans un nouvel onglet) — c'est ce qui autorise le beacon de
-        // fermeture d'onglet UNIQUEMENT depuis l'onglet porteur. Le backend a
-        // déjà reçu le tabId (body de POST /admin/impersonate/:userId).
-        markImpersonationTab()
+        // SUIVI MULTI-ONGLETS : l'impersonation est liée à CET onglet via un
+        // tabId unique (sessionStorage — survit au refresh F5 du même onglet,
+        // absent dans un nouvel onglet) + registre localStorage PARTAGÉ entre
+        // tous les onglets de la même origine + BroadcastChannel. Le backend a
+        // déjà reçu le tabId (body de POST /admin/impersonate/:userId). Cf.
+        // services/impersonationTabs.js.
+        startImpersonationTracking(token)
         // Fusion défensive : si le backend renvoyait un profil sans les
         // drapeaux d'impersonation, on les déduit du JWT courant (claim
         // `impersonatedBy`) pour que la bannière s'affiche TOUJOURS.
@@ -197,10 +217,12 @@ export default function App() {
       // impersonatedBy) : la bannière disparaît IMMÉDIATEMENT (setUser →
       // re-rendu du contexte, sans F5) et la session admin est restaurée.
       stopImpersonate: ({ token, user: adminUser }) => {
-        // Purge de l'association ONGLET/IMPERSONATION : l'impersonation est
-        // terminée (bouton « Quitter ») — le beacon de fermeture d'onglet ne
-        // doit plus partir pour elle (le backend a déjà clôturé la session).
-        clearImpersonationTab()
+        // Purge du SUIVI MULTI-ONGLETS : l'impersonation est terminée (bouton
+        // « Quitter ») — le beacon de fermeture d'onglet ne doit plus partir
+        // pour elle (le backend a déjà clôturé la session). Le registre local
+        // est purgé et les autres onglets sont notifiés (« quit ») : ils
+        // arrêtent leur heartbeat.
+        clearImpersonationTracking()
         // Fusion défensive : le profil de l'admin ne doit JAMAIS porter les
         // drapeaux d'impersonation (le JWT renvoyé est normal) — on les purge
         // pour que la bannière disparaisse même si un ancien état résidait.

@@ -427,15 +427,36 @@ async function getMe(req, res, next) {
     if (req.impersonatedBy && req.impersonatedBy.id) {
       let ended = false;
       try {
+        // ACTIVE = pas close ET lease non expiré (expires_at NULL = session
+        // historique jamais expirée) ET hors fenêtre de grâce de fermeture
+        // (ending_at NULL ou future — un F5 / nouvel onglet qui répond dans la
+        // fenêtre annule la fermeture).
         const { rows: open } = await query(
           `SELECT 1 FROM impersonation_sessions
            WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL
+             AND (expires_at IS NULL OR expires_at > now())
+             AND (ending_at IS NULL OR ending_at > now())
            LIMIT 1`,
           [req.impersonatedBy.id, req.user.id]
         );
         ended = open.length === 0;
       } catch {
         // Table absente (migration non jouée) : repli sur la claim seule.
+      }
+      if (ended) {
+        // Fenêtre de grâce ÉCOULÉE sans réponse d'aucun onglet : clôture
+        // effective de la session en attente (ended_by = 'tab-close') — l'audit
+        // reste exact et l'index des sessions ouvertes ne s'encombre pas de
+        // lignes zombies.
+        try {
+          await query(
+            `UPDATE impersonation_sessions
+             SET ended_at = now(), ended_by = 'tab-close', ending_at = NULL
+             WHERE admin_id = $1 AND target_id = $2 AND ended_at IS NULL
+               AND ending_at IS NOT NULL AND ending_at <= now()`,
+            [req.impersonatedBy.id, req.user.id]
+          );
+        } catch { /* table absente — sans effet */ }
       }
       if (ended) {
         const { rows: adminRows } = await query(

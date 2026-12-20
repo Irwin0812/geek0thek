@@ -6,7 +6,7 @@
  * the Free Software Foundation, either version 3 of the License.
  */
 const express = require('express');
-const { impersonate, stopImpersonate, endImpersonation } = require('../controllers/adminImpersonateController');
+const { impersonate, stopImpersonate, endImpersonation, heartbeatImpersonation, takeoverImpersonation } = require('../controllers/adminImpersonateController');
 const { authenticate, requireAdmin } = require('../middlewares/auth');
 
 const router = express.Router();
@@ -57,5 +57,23 @@ router.post('/stop-impersonate', stopImpersonate);
  * échouer ni bloquer la fermeture).
  */
 router.post('/stop-impersonate/end', endImpersonation);
+
+/**
+ * POST /api/admin/stop-impersonate/heartbeat — HEBARTBEAT D'ONGLET : chaque
+ * onglet qui porte l'impersonation l'appelle au chargement/F5 puis toutes les
+ * 30 s (fetch keepalive). Renouvelle le lease `expires_at` (90 s — un crash
+ * navigateur sans beacon ne peut plus laisser l'impersonation bloquée) et
+ * annule toute fermeture en attente (`ending_at = NULL`, fenêtre de grâce du
+ * F5 / nouvel onglet). Idempotente, 204 silencieux.
+ */
+router.post('/stop-impersonate/heartbeat', heartbeatImpersonation);
+
+/**
+ * POST /api/admin/stop-impersonate/takeover — REPRISE DE MAIN : un onglet qui
+ * découvre une impersonation active (nouvel onglet sur la même origine, ou
+ * dernier survivant après fermeture d'un autre onglet) ré-associe la session
+ * à SON tabId et annule toute fermeture en attente. Idempotente, 204.
+ */
+router.post('/stop-impersonate/takeover', takeoverImpersonation);
 
 module.exports = router;
