@@ -1329,14 +1329,13 @@
     "jukebox": "Carte à jouer"
   },
   "auth": {
-    "tagline": "Votre médiathèque de collections (Disques, BD…), en local et en dark mode.",
+    "tagline": "Votre médiathèque personnelle.",
     "identifierOrEmail": "Identifiant ou e-mail",
     "password": "Mot de passe",
     "login": "Se connecter",
     "loginBusy": "Connexion…",
     "sessionExpired": "Session expirée.",
     "invalidCredentials": "Identifiant ou mot de passe incorrect.",
-    "firstLoginHint": "Compte de test principal : admin « admin » / « admin » (créé à l'initialisation de la base).",
     "forgotPassword": "Mot de passe ou identifiant oublié ?",
     "forgotTitle": "Réinitialiser votre mot de passe",
     "forgotSubtitle": "Saisissez votre identifiant ou votre adresse e-mail : nous vous enverrons un e-mail avec votre identifiant et un lien de réinitialisation temporaire.",

@@ -1329,14 +1329,13 @@
     "jukebox": "Tarjeta de coleccionista"
   },
   "auth": {
-    "tagline": "Tu mediateca de colección (discos, cómics…), en local y en modo oscuro.",
+    "tagline": "Tu mediateca personal.",
     "identifierOrEmail": "Usuario o e-mail",
     "password": "Contraseña",
     "login": "Iniciar sesión",
     "loginBusy": "Iniciando sesión…",
     "sessionExpired": "Sesión expirada.",
     "invalidCredentials": "Nombre de usuario o contraseña incorrectos.",
-    "firstLoginHint": "Cuenta principal de prueba: admin « admin » / « admin » (creada al inicializar la base de datos).",
     "forgotPassword": "¿Olvidó su contraseña o usuario?",
     "forgotTitle": "Restablezca su contraseña",
     "forgotSubtitle": "Introduzca su nombre de usuario o dirección de e-mail: le enviaremos un correo con su nombre de usuario y un enlace temporal de restablecimiento.",

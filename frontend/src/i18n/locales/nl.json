@@ -1329,14 +1329,13 @@
     "jukebox": "Verzamelaarkaart"
   },
   "auth": {
-    "tagline": "Je eigen mediateek (platen, strips…), lokaal en in dark mode.",
+    "tagline": "Je eigen mediatheek.",
     "identifierOrEmail": "Gebruikersnaam of e-mail",
     "password": "Wachtwoord",
     "login": "Aanmelden",
     "loginBusy": "Aan het aanmelden…",
     "sessionExpired": "Sessie verlopen.",
     "invalidCredentials": "Onjuiste gebruikersnaam of wachtwoord.",
-    "firstLoginHint": "Hoofdtestaccount: admin « admin » / « admin » (gemaakt bij het initialiseren van de database).",
     "forgotPassword": "Wachtwoord of gebruikersnaam vergeten?",
     "forgotTitle": "Stel uw wachtwoord opnieuw in",
     "forgotSubtitle": "Voer uw gebruikersnaam of e-mailadres in: we sturen u een e-mail met uw gebruikersnaam en een tijdelijke resetlink.",

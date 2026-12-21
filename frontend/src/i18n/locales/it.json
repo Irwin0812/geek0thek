@@ -1329,14 +1329,13 @@
     "jukebox": "Carta da gioco"
   },
   "auth": {
-    "tagline": "La tua mediateca personale (dischi, fumetti…), locale e in dark mode.",
+    "tagline": "La tua mediateca personale.",
     "identifierOrEmail": "Nome utente o e-mail",
     "password": "Password",
     "login": "Accedi",
     "loginBusy": "Accesso in corso…",
     "sessionExpired": "Sessione scaduta.",
     "invalidCredentials": "Nome utente o password errati.",
-    "firstLoginHint": "Account principale di test: admin « admin » / « admin » (creato all'inizializzazione del database).",
     "forgotPassword": "Password o nome utente dimenticati?",
     "forgotTitle": "Reimposta la tua password",
     "forgotSubtitle": "Inserisci il tuo nome utente o indirizzo e-mail: ti invieremo un'e-mail con il tuo nome utente e un link temporaneo di reimpostazione.",

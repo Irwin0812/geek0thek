@@ -292,10 +292,6 @@ export default function Login() {
                 </form>
               )}
             </div>
-
-            <p className="text-[11px] text-slate-500 text-center">
-              {t('auth.firstLoginHint')}
-            </p>
           </div>
         ) : (
           // 2FA — deuxième étape : code à 6 chiffres (Google Authenticator).

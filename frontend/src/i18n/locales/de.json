@@ -1329,14 +1329,13 @@
     "jukebox": "Trading Card"
   },
   "auth": {
-    "tagline": "Ihre persönliche Mediathek (Platten, Comics…), lokal und mit Dark Mode.",
+    "tagline": "Ihre persönliche Mediathek.",
     "identifierOrEmail": "Benutzername oder E-Mail",
     "password": "Passwort",
     "login": "Anmelden",
     "loginBusy": "Anmeldung…",
     "sessionExpired": "Sitzung abgelaufen.",
     "invalidCredentials": "Benutzername oder Passwort ist falsch.",
-    "firstLoginHint": "Haupt-Testkonto: Admin „admin“ / „admin“ (wird bei der Initialisierung der Datenbank erstellt).",
     "forgotPassword": "Passwort oder Benutzername vergessen?",
     "forgotTitle": "Stellen Sie Ihr Passwort zurück",
     "forgotSubtitle": "Geben Sie Ihren Benutzernamen oder Ihre E-Mail-Adresse ein: Wir senden Ihnen eine E-Mail mit Ihrem Benutzernamen und einem temporären Reset-Link.",
