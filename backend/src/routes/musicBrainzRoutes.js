@@ -7,13 +7,15 @@
  */
 const express = require('express');
 const { status, lookupBarcode, searchRelease, searchKeyword } = require('../controllers/musicBrainzController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 
 const router = express.Router();
 
 router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
+// COMPTES INVITÉS (guest_readonly) : flux d'IMPORT INTERDIT (403).
+router.use(requireNotGuest);
 
 router.get('/status', status);
 // Import par code-barres (EAN/UPC) — MusicBrainz + Last.fm + Discogs combinés.

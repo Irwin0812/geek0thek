@@ -7,12 +7,14 @@
  */
 const express = require('express');
 const { lookupIsbn, searchBooks } = require('../controllers/isbnController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 
 const router = express.Router();
 
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(authenticate, requirePasswordChanged);
+// COMPTES INVITÉS (guest_readonly) : flux d'IMPORT INTERDIT (403).
+router.use(requireNotGuest);
 
 router.get('/lookup/:isbn', lookupIsbn);
 // Recherche TEXTUELLE par mots-clés (titre / auteur / série) via Google Books

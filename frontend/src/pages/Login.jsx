@@ -66,7 +66,13 @@ export default function Login() {
     // identifiants de première installation (drapeau must_change_password),
     // redirection OBLIGATOIRE vers l'onboarding (nouveau mot de passe +
     // pseudo personnalisable) avant tout accès à l'application.
-    navigate(logged.mustChangePassword ? '/onboarding' : (location.state?.from || '/'), { replace: true })
+    // COMPTES INVITÉS (guest_readonly) : landing page = /partages (« Collections
+    // partagées avec moi ») — jamais le Dashboard ni les collections
+    // personnelles (App.jsx applique le même garde sur toutes les routes).
+    const target = logged.mustChangePassword
+      ? '/onboarding'
+      : (logged.role === 'guest_readonly' ? '/partages' : (location.state?.from || '/'))
+    navigate(target, { replace: true })
   }
 
   const submit = async (e) => {

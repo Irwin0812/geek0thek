@@ -53,7 +53,10 @@ import { usePortalMenu } from '../components/hooks.js'
 const LIBRARY_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop']
 
 export default function SharedLibraries() {
-  const { user: me } = useAuth()
+  // COMPTES INVITÉS (guest_readonly) : page d'ARRIVÉE des invités — seule la
+  // section « Collections partagées avec moi » est affichée ; la gestion des
+  // partages sortants (tableau des membres + ajout d'invité) est masquée.
+  const { user: me, isGuest } = useAuth()
   const { t } = useTranslation()
   const [users, setUsers] = useState([])
   const [shares, setShares] = useState({ sharedWith: [], sharedWithMe: [] })
@@ -370,7 +373,11 @@ export default function SharedLibraries() {
         </p>
       )}
 
-      {/* --- Accès accordés : les autres utilisateurs de l'application --- */}
+      {/* --- Accès accordés : les autres utilisateurs de l'application ---
+          COMPTES INVITÉS (guest_readonly) : MASQUÉ — un invité ne gère aucun
+          partage sortant ; seule la section « Collections partagées avec moi »
+          (ci-dessous) lui est visible. */}
+      {!isGuest && (
       <section className="card overflow-x-auto">
         <div className="px-4 pt-4">
           <h2 className="font-bold text-white">{t('sharedLibraries.grantedTitle')}</h2>
@@ -588,6 +595,7 @@ export default function SharedLibraries() {
           </form>
         </div>
       </section>
+      )}
 
       {/* --- Collections partagées avec moi (accès reçus) ---
           UNE SEULE LIGNE PAR PROPRIÉTAIRE : les partages reçus sont regroupés

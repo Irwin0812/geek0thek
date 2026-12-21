@@ -82,6 +82,19 @@ function requirePasswordChanged(req, res, next) {
 }
 
 /**
+ * ISOLATION DES COMPTES INVITÉS (guest_readonly) : refuse TOUTE mutation,
+ * export/import, partage et gestion de profil pour le rôle guest_readonly.
+ * À placer APRÈS authenticate sur les routes de collection / export / users.
+ * Les lectures restent gérées par canConsult (partages library_shares).
+ */
+function requireNotGuest(req, res, next) {
+  if (req.user && req.user.role === 'guest_readonly') {
+    return res.status(403).json({ error: 'Compte de consultation en lecture seule : action non autorisée.' });
+  }
+  return next();
+}
+
+/**
  * Contrôleur d'accès aux objets d'une collection (disque / BD) :
  * renvoie true si l'utilisateur courant est l'ADMIN (accès global) ou le
  * PROPRIÉTAIRE du document. S'applique aux contrôles de lecture/écriture.
@@ -117,4 +130,4 @@ async function canConsult(user, ownerId, scope = 'all') {
   }
 }
 
-module.exports = { authenticate, requireAdmin, requirePasswordChanged, canEditItem, canConsult };
+module.exports = { authenticate, requireAdmin, requirePasswordChanged, requireNotGuest, canEditItem, canConsult };

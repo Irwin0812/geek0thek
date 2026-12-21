@@ -18,13 +18,15 @@
 const express = require('express');
 const { exportJson, exportCsv } = require('../controllers/exportController');
 const { importJson, importCsv } = require('../controllers/importController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 
 const router = express.Router();
 
 router.use(authenticate);
 // Sécurité à la première connexion : onboarding forcé avant toute API.
 router.use(requirePasswordChanged);
+// COMPTES INVITÉS (guest_readonly) : export/import INTERDITS (403).
+router.use(requireNotGuest);
 
 router.get('/export/json', exportJson);
 router.get('/export/csv', exportCsv);

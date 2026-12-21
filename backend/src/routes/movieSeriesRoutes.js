@@ -22,7 +22,7 @@ const {
   searchByImdbId,
   searchDetails,
 } = require('../controllers/movieSeriesSearchController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -46,7 +46,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyMovies);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyMovies);
 router.get('/user/:userId', listMoviesByUser);
 // SUGGESTIONS (menus déroulants du formulaire d'ajout / édition) : valeurs
 // dédupliquées + triées des réalisateurs/créateurs / genres / formats /
@@ -59,14 +62,15 @@ router.get('/suggestions', listMovieSuggestions);
 // { title, entry_type, director_or_creator, release_year, runtime_minutes,
 //   seasons_count, genre, cover_url, external_id, imdb_id, source } + le
 // statut de chaque source.
-router.get('/search', searchMovies);
+// Recherche / import : réservés aux comptes non invités (flux de CRÉATION).
+router.get('/search', requireNotGuest, searchMovies);
 // Recherche par IDENTIFIANT IMDB (ex. « tt0133093 ») via OMDb : détails
 // complets (acteurs, évaluations). DOIT rester avant '/:id'.
-router.get('/search/imdb/:imdbId', searchByImdbId);
+router.get('/search/imdb/:imdbId', requireNotGuest, searchByImdbId);
 // Détails ENRICHIS d'une fiche par source + identifiant :
 // ?source=tmdb|omdb|tvmaze&id=<id> (TMDb = tmdb_id, OMDb = imdb_id,
 // TVmaze = tvmaze_id). DOIT rester avant '/:id'.
-router.get('/search/details', searchDetails);
+router.get('/search/details', requireNotGuest, searchDetails);
 // Couverture en multipart (champ "cover", 1 fichier, dans <upload>/movies) ou
 // URL distante saisie (champ "coverRemoteUrl", téléchargée dans
 // <upload>/movies/). À défaut d'image fournie, la colonne reste VIDE — repli
@@ -76,6 +80,7 @@ router.get('/search/details', searchDetails);
 // pilote la destination, cf. middlewares/upload.js).
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -85,6 +90,7 @@ router.post(
 router.get('/:id', getMovie);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -93,6 +99,6 @@ router.put(
 );
 // Le contrôleur autorise aussi un admin à supprimer le film/série d'un autre
 // utilisateur
-router.delete('/:id', deleteMovie);
+router.delete('/:id', requireNotGuest, deleteMovie);
 
 module.exports = router;

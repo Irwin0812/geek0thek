@@ -16,7 +16,7 @@ const {
   deleteComic,
   importComicByIsbn,
 } = require('../controllers/comicController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -29,7 +29,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyComics);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyComics);
 router.get('/user/:userId', listComicsByUser);
 // IMPORT PAR CODE-BARRES (ISBN) : Google Books d'abord (clé GOOGLE_BOOKS_API_KEY,
 // sans clé -> quotas publics), Open Library en secours ; la BD créée est
@@ -38,6 +41,7 @@ router.get('/user/:userId', listComicsByUser);
 // ⚠ DÉCLARÉE AVANT « /:id » : sinon « import » serait capté par le paramètre.
 router.post(
   '/import/isbn/:isbn',
+  requireNotGuest,
   upload.fields([{ name: 'seriesImage', maxCount: 1 }]),
   importComicByIsbn
 );
@@ -48,16 +52,18 @@ router.post(
 // visuel fourni, la colonne reste VIDE — repli propre img/no_title.jpg.
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([{ name: 'cover', maxCount: 1 }, { name: 'seriesImage', maxCount: 1 }]),
   createComic
 );
 router.get('/:id', getComic);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([{ name: 'cover', maxCount: 1 }, { name: 'seriesImage', maxCount: 1 }]),
   updateComic
 );
 // Le contrôleur autorise aussi un admin à supprimer la BD d'un autre utilisateur
-router.delete('/:id', deleteComic);
+router.delete('/:id', requireNotGuest, deleteComic);
 
 module.exports = router;

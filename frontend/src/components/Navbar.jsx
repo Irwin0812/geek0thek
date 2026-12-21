@@ -76,7 +76,7 @@ const subToggleCls = (open) =>
 
 export default function Navbar() {
   const { t } = useTranslation()
-  const { user, isAdmin, logout, impersonate, stopImpersonate } = useAuth()
+  const { user, isAdmin, isGuest, logout, impersonate, stopImpersonate } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -364,8 +364,8 @@ export default function Navbar() {
           menu ☰ (drawer) pour ne jamais se chevaucher ni déborder. */}
       <div className="w-full px-4 h-16 lg:h-24 flex items-center justify-center gap-2 lg:gap-4">
         <div className="flex min-w-0 max-w-full items-center gap-2 lg:gap-4">
-          {/* --- Logo --- */}
-          <Link to="/" className="flex shrink-0 items-center gap-2.5 group">
+          {/* --- Logo (invités : renvoie vers /partages, leur seule page) --- */}
+          <Link to={isGuest ? '/partages' : '/'} className="flex shrink-0 items-center gap-2.5 group">
             <span className="relative h-9 w-9 grid place-items-center rounded-full bg-night-800 border border-night-600 group-hover:border-gold-500/50 transition">
               <span className="absolute inset-1.5 rounded-full border-2 border-night-500" />
               <span className="h-2.5 w-2.5 rounded-full bg-gold-500" />
@@ -382,7 +382,11 @@ export default function Navbar() {
             </span>
           </Link>
 
-          {/* --- Liens principaux (masqués sous lg : menu ☰ / drawer sous la barre) --- */}
+          {/* --- Liens principaux (masqués sous lg : menu ☰ / drawer sous la barre) ---
+              COMPTES INVITÉS (guest_readonly) : AUCUN lien de navigation — la
+              consultation se fait depuis /partages (« Collections partagées
+              avec moi ») ; le logo renvoie vers /partages (cf. ci-dessous). */}
+          {!isGuest && (
           <nav className="hidden lg:flex items-center gap-1">
             <NavLink to="/" end className={linkClass}>{t('navbar.dashboard')}</NavLink>
 
@@ -498,6 +502,7 @@ export default function Navbar() {
               )}
             </div>
           </nav>
+          )}
 
           {/* --- Menu utilisateur (à l'extrême droite du bloc) + ☰ mobile --- */}
           <div className="flex items-center gap-3 shrink-0">
@@ -529,8 +534,10 @@ export default function Navbar() {
                   <span className="block max-w-40 truncate text-sm font-semibold text-slate-100 group-hover:text-gold-300 transition">
                     {user.firstName} <span className="text-slate-400 group-hover:text-gold-400/80">{user.lastName}</span>
                   </span>
-                  <span className={`block text-[11px] font-medium ${isAdmin ? 'text-gold-400' : 'text-slate-500'}`}>
-                    {isAdmin ? t('navbar.roleAdmin') : t('navbar.roleUser')}
+                  {/* Badge de rôle : « Consultation » pour les comptes invités
+                      (guest_readonly) — jamais « Membre ». */}
+                  <span className={`block text-[11px] font-medium ${isAdmin ? 'text-gold-400' : isGuest ? 'text-sky-400' : 'text-slate-500'}`}>
+                    {isAdmin ? t('navbar.roleAdmin') : isGuest ? t('navbar.roleGuest') : t('navbar.roleUser')}
                   </span>
                 </span>
                 {/* Chevron « V » épuré (lucide ChevronDown) — même allure que le
@@ -562,20 +569,25 @@ export default function Navbar() {
                         {user.firstName}{' '}
                         <span className="text-slate-400">{user.lastName}</span>
                       </p>
-                      <p className={`text-[11px] font-medium ${isAdmin ? 'text-gold-400' : 'text-slate-500'}`}>
-                        {isAdmin ? t('navbar.roleAdmin') : t('navbar.roleUser')}
+                      {/* Badge de rôle : « Consultation » pour les comptes invités. */}
+                      <p className={`text-[11px] font-medium ${isAdmin ? 'text-gold-400' : isGuest ? 'text-sky-400' : 'text-slate-500'}`}>
+                        {isAdmin ? t('navbar.roleAdmin') : isGuest ? t('navbar.roleGuest') : t('navbar.roleUser')}
                       </p>
                     </div>
                   </div>
 
                   <div className="mx-2 border-t border-night-700/70" />
 
-                  {/* « Mon profil » : accès direct à la page de profil. */}
+                  {/* « Mon profil » : accès direct à la page de profil.
+                      COMPTES INVITÉS (guest_readonly) : MASQUÉ — le menu invité
+                      ne conserve que Thème, Langue et Déconnexion. */}
+                  {!isGuest && (
                   <div className="px-1.5 pt-1.5">
                     <Link to="/profil" className={menuItemCls} title={t('navbar.editProfileTitle')}>
                       {t('navbar.myProfile')}
                     </Link>
                   </div>
+                  )}
 
                   {/* « Thème » : rangée de bascule → SOUS-MENU indenté listant les
                       6 thèmes (ICÔNE spécifique par thème + coche sur le thème actif,
@@ -760,28 +772,35 @@ export default function Navbar() {
                   {/* « Bibliothèques partagées » : gestion des autorisations
                       d'accès en consultation (lecture seule) à sa collection pour les
                       autres utilisateurs — visible par TOUS les rôles, positionné entre
-                      « Utilisateurs » (admin) et « Déconnexion ». */}
-                  <div className="mx-2 my-1.5 border-t border-night-700/70" />
-                  <button
-                    type="button"
-                    onClick={() => navigate('/partages')}
-                    className={`w-full ${menuItemCls}`}
-                  >
-                    {t('navbar.sharedLibraries')}
-                  </button>
+                      « Utilisateurs » (admin) et « Déconnexion ».
+                      COMPTES INVITÉS (guest_readonly) : MASQUÉ — le menu invité ne
+                      conserve que Thème, Langue et Déconnexion (la consultation se
+                      fait depuis /partages, page d'arrivée des invités). */}
+                  {!isGuest && (
+                    <>
+                      <div className="mx-2 my-1.5 border-t border-night-700/70" />
+                      <button
+                        type="button"
+                        onClick={() => navigate('/partages')}
+                        className={`w-full ${menuItemCls}`}
+                      >
+                        {t('navbar.sharedLibraries')}
+                      </button>
 
-                  {/* « Exporter / Importer » : sauvegarde & migration de la
-                      bibliothèque (export/import JSON complet + export/import
-                      CSV avec mapping des colonnes) — ouvre la boîte de
-                      dialogue modale ExportImportModal. */}
-                  <button
-                    type="button"
-                    onClick={() => { setUserMenuOpen(false); setExportImportOpen(true) }}
-                    className={`w-full ${menuItemCls}`}
-                  >
-                    <ArrowLeftRight size={16} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-gold-300" />
-                    {t('navbar.exportImport')}
-                  </button>
+                      {/* « Exporter / Importer » : sauvegarde & migration de la
+                          bibliothèque (export/import JSON complet + export/import
+                          CSV avec mapping des colonnes) — ouvre la boîte de
+                          dialogue modale ExportImportModal. */}
+                      <button
+                        type="button"
+                        onClick={() => { setUserMenuOpen(false); setExportImportOpen(true) }}
+                        className={`w-full ${menuItemCls}`}
+                      >
+                        <ArrowLeftRight size={16} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-gold-300" />
+                        {t('navbar.exportImport')}
+                      </button>
+                    </>
+                  )}
 
                   {/* « Déconnexion » : tout en bas du menu. */}
                   <div className="mx-2 my-1.5 border-t border-night-700/70" />
@@ -798,7 +817,10 @@ export default function Navbar() {
 
             {/* Menu mobile (bouton ☰) : sous la barre — profil, langue et thème
                 passent par le menu déroulant de l'avatar, accessible sur toutes
-                les tailles d'écran. */}
+                les tailles d'écran.
+                COMPTES INVITÉS (guest_readonly) : MASQUÉ — aucun lien de
+                navigation n'est proposé aux invités (consultation via /partages). */}
+            {!isGuest && (
             <button
               className="lg:hidden btn-ghost !py-1.5 !px-3"
               onClick={() => setMenuOpen((v) => !v)}
@@ -806,11 +828,13 @@ export default function Navbar() {
             >
               ☰
             </button>
+            )}
           </div>
         </div>
       </div>
 
-      {menuOpen && (
+      {/* Drawer mobile : jamais ouvert pour les comptes invités (bouton ☰ masqué). */}
+      {menuOpen && !isGuest && (
         <nav className="lg:hidden border-t border-night-700/70 px-4 py-3 flex flex-col gap-1 !bg-[var(--navbar-mobile-menu-bg)]">
           <NavLink to="/" end className={linkClass}>{t('navbar.dashboard')}</NavLink>
 

@@ -23,7 +23,7 @@ const {
   steamLibraryHandler,
   openSourceCatalogHandler,
 } = require('../controllers/gameSearchController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -49,7 +49,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyGames);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyGames);
 router.get('/user/:userId', listGamesByUser);
 // SUGGESTIONS (menus déroulants du formulaire d'ajout / édition) : valeurs
 // dédupliquées + triées des plateformes / genres / développeurs / éditeurs /
@@ -60,15 +63,16 @@ router.get('/suggestions', listGameSuggestions);
 // ?q=<terme>&limit=<n>&sources=rawg,steam — renvoie des fiches NORMALISÉES
 // { title, cover_url, platform, genre, developer, publisher, release_year,
 //   barcode, external_id, source } + le statut de chaque source.
-router.get('/search', searchGames);
+// Recherche / import : réservés aux comptes non invités (flux de CRÉATION).
+router.get('/search', requireNotGuest, searchGames);
 // Recherche par CODE-BARRES (EAN/UPC, 8 à 14 chiffres) pour les JEUX PHYSIQUES :
 // extraction/nettoyage du titre du jeu physique + recherche croisée RAWG /
 // IGDB / Steam (+ Open-Source-Games) pour enrichir métadonnées et jaquette.
-router.get('/search/barcode/:code(\\d{8,14})', searchByBarcode);
+router.get('/search/barcode/:code(\\d{8,14})', requireNotGuest, searchByBarcode);
 // Bibliothèque Steam du compte STEAM_ID (si configurée) : jeux possédés.
-router.get('/search/steam-library', steamLibraryHandler);
+router.get('/search/steam-library', requireNotGuest, steamLibraryHandler);
 // Catalogue open source (tri par étoiles décroissant).
-router.get('/search/open-source', openSourceCatalogHandler);
+router.get('/search/open-source', requireNotGuest, openSourceCatalogHandler);
 // Couverture en multipart (champ "cover", 1 fichier, dans <upload>/games) ou
 // URL distante saisie (champ "coverRemoteUrl", téléchargée dans
 // <upload>/games/). À défaut d'image fournie, la colonne reste VIDE — repli
@@ -77,6 +81,7 @@ router.get('/search/open-source', openSourceCatalogHandler);
 // (champ "parentRemoteUrl") — regroupement parent / enfant (« Suite… »).
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -86,6 +91,7 @@ router.post(
 router.get('/:id', getGame);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -93,6 +99,6 @@ router.put(
   updateGame
 );
 // Le contrôleur autorise aussi un admin à supprimer le jeu d'un autre utilisateur
-router.delete('/:id', deleteGame);
+router.delete('/:id', requireNotGuest, deleteGame);
 
 module.exports = router;

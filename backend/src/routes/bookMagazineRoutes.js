@@ -19,7 +19,7 @@ const {
   searchBooksByText,
   searchMagazineHandler,
 } = require('../controllers/bookMagazineController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -33,7 +33,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyBooks);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyBooks);
 router.get('/user/:userId', listBooksByUser);
 // SUGGESTIONS (menus déroulants du formulaire d'ajout / édition) : valeurs
 // dédupliquées + triées des magazines/séries / auteurs / éditeurs / genres /
@@ -45,14 +48,15 @@ router.get('/suggestions', listBookSuggestions);
 // DOIT rester AVANT '/:id' (sinon « search » serait capturé comme id).
 //   ?isbn=<isbn>            -> fiche unique normalisée (404 si introuvable)
 //   ?q=<mots-clés>&maxResults=<n> -> liste de fiches normalisées (200 + [] si vide)
-router.get('/search', (req, res, next) => {
+// Recherche / import : réservés aux comptes non invités (flux de CRÉATION).
+router.get('/search', requireNotGuest, (req, res, next) => {
   if (req.query.isbn) return searchBookByIsbn(req, res, next);
   return searchBooksByText(req, res, next);
 });
 // RECHERCHE MAGAZINE / NUMÉRO (Internet Archive + Open Library + OpenAlex) —
 // TOUJOURS non bloquant : 200 + { results, manual } même si aucun numéro
 // précis n'est trouvé (pré-remplissage manuel garanti).
-router.get('/magazine-search', searchMagazineHandler);
+router.get('/magazine-search', requireNotGuest, searchMagazineHandler);
 // Couverture en multipart (champ "cover", 1 fichier, dans <upload>/books) ou
 // URL distante saisie (champ "coverRemoteUrl", téléchargée dans
 // <upload>/books/). À défaut d'image fournie, la colonne reste VIDE — repli
@@ -61,6 +65,7 @@ router.get('/magazine-search', searchMagazineHandler);
 // (champ "parentRemoteUrl") — même volume que les couvertures.
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -70,6 +75,7 @@ router.post(
 router.get('/:id', getBook);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'parentImage', maxCount: 1 },
@@ -78,6 +84,6 @@ router.put(
 );
 // Le contrôleur autorise aussi un admin à supprimer le livre/magazine d'un
 // autre utilisateur
-router.delete('/:id', deleteBook);
+router.delete('/:id', requireNotGuest, deleteBook);
 
 module.exports = router;

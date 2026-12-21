@@ -27,7 +27,7 @@ const {
   disableTotp,
   recordDonation,
 } = require('../controllers/userController');
-const { authenticate, requireAdmin, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requireAdmin, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { uploadAvatar } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -55,7 +55,9 @@ router.patch('/profile/language', updateProfileLanguage);
 router.patch('/profile/theme', updateProfileTheme);
 // Multipart : champ "avatar" facultatif (image de profil) — le corps
 // JSON reste accepté tel quel (multer passe les requêtes sans fichier).
-router.put('/me', uploadAvatar.single('avatar'), updateMe);
+// COMPTES INVITÉS (guest_readonly) : modification du profil INTERDITE (403)
+// — seuls /me, /all, /profile/language et /profile/theme restent ouverts.
+router.put('/me', requireNotGuest, uploadAvatar.single('avatar'), updateMe);
 
 // ------------------------------------------------------------
 // PARTAGE DE BIBLIOTHÈQUE (accès en consultation) — déclaré AVANT toute
@@ -63,16 +65,18 @@ router.put('/me', uploadAvatar.single('avatar'), updateMe);
 // destinataire (cf. controllers/userController.js -> createLibraryShare).
 // ------------------------------------------------------------
 router.get('/library-shares', listLibraryShares);
-router.post('/library-shares', createLibraryShare);
+// COMPTES INVITÉS (guest_readonly) : gestion des partages INTERDITE (403) —
+// un invité ne peut que CONSULTER les collections qui lui sont partagées.
+router.post('/library-shares', requireNotGuest, createLibraryShare);
 // COMPTES INVITÉS LECTURE SEULE (guest_readonly) : partage d'une collection à
 // une adresse e-mail EXTERNE — le compte invité est créé automatiquement et
 // reçoit un e-mail d'invitation (connexion par code OTP, cf. authController).
-router.post('/library-shares/guest', createGuestShare);
+router.post('/library-shares/guest', requireNotGuest, createGuestShare);
 // Définition ATOMIQUE des scopes d'un destinataire (partage granulaire
 // multi-bibliothèques) : body { scopes: string[], [ownerId] }. Déclaré AVANT
 // toute route paramétrée /:id.
-router.put('/library-shares/:recipientId', setLibraryShares);
-router.delete('/library-shares/:id', deleteLibraryShare);
+router.put('/library-shares/:recipientId', requireNotGuest, setLibraryShares);
+router.delete('/library-shares/:id', requireNotGuest, deleteLibraryShare);
 
 // ------------------------------------------------------------
 // 2FA (Google Authenticator / TOTP) — optionnelle, gérée depuis la page
@@ -81,9 +85,10 @@ router.delete('/library-shares/:id', deleteLibraryShare);
 //   enable  : active la 2FA après confirmation d'un code valide
 //   disable : désactive la 2FA et efface la clé
 // ------------------------------------------------------------
-router.post('/totp/setup', setupTotp);
-router.post('/totp/enable', enableTotp);
-router.post('/totp/disable', disableTotp);
+// COMPTES INVITÉS (guest_readonly) : 2FA INTERDITE (403) — pas de mot de passe.
+router.post('/totp/setup', requireNotGuest, setupTotp);
+router.post('/totp/enable', requireNotGuest, enableTotp);
+router.post('/totp/disable', requireNotGuest, disableTotp);
 
 // ------------------------------------------------------------
 // DON / SOUTIEN AU PROJET (PayPal) — enregistre le statut de donateur du

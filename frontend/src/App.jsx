@@ -149,6 +149,11 @@ export default function App() {
     () => ({
       user,
       isAdmin: Boolean(user && user.role === 'admin'),
+      // COMPTES INVITÉS (guest_readonly) : lecture seule des collections qui
+      // leur sont partagées — aucune création / édition / export / import.
+      // Le Navbar et les pages s'appuient sur ce drapeau pour masquer tous
+      // les éléments de mutation ; le backend renvoie 403 en dernier recours.
+      isGuest: Boolean(user && user.role === 'guest_readonly'),
       // Sécurité à la première connexion : le compte doit-il passer par
       // l'onboarding forcé (nouveau mot de passe + pseudo personnalisable) ?
       mustChangePassword: Boolean(user && user.mustChangePassword),
@@ -279,6 +284,21 @@ export default function App() {
         </DisplayProvider>
       </AuthContext.Provider>
     )
+  }
+
+  // COMPTES INVITÉS (guest_readonly) : landing page OBLIGATOIRE = /partages
+  // (« Collections partagées avec moi ») — jamais le Dashboard ni les pages
+  // de collection personnelle. Seules /partages et /shared/:ownerUserId
+  // (vue de consultation) sont accessibles ; toute autre route est redirigée
+  // vers /partages. Le backend renvoie 403 sur toute mutation en dernier
+  // recours (requireNotGuest).
+  if (
+    user &&
+    user.role === 'guest_readonly' &&
+    location.pathname !== '/partages' &&
+    !location.pathname.startsWith('/shared/')
+  ) {
+    return <Navigate to="/partages" replace />
   }
 
   return (

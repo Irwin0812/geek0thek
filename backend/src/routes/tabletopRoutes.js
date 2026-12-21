@@ -21,7 +21,7 @@ const {
   searchTabletops,
   lookupTabletop,
 } = require('../controllers/tabletopSearchController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -48,7 +48,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyTabletops);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyTabletops);
 router.get('/user/:userId', listTabletopsByUser);
 // SUGGESTIONS (menus déroulants du formulaire d'ajout / édition) : valeurs
 // dédupliquées + triées des systèmes JDR / designers / éditeurs /
@@ -61,10 +64,11 @@ router.get('/suggestions', listTabletopSuggestions);
 // { title, entry_type, system_or_designer, publisher, release_year,
 //   players_min, players_max, playtime_minutes, genre, cover_url, external_id,
 //   source } + le statut de chaque source.
-router.get('/search', searchTabletops);
+// Recherche / import : réservés aux comptes non invités (flux de CRÉATION).
+router.get('/search', requireNotGuest, searchTabletops);
 // Détails d'une fiche par identifiant EXTERNE (import) :
 // ?source=bgg|thebgdb — renvoie la fiche normalisée enrichie (description).
-router.get('/search/lookup/:id', lookupTabletop);
+router.get('/search/lookup/:id', requireNotGuest, lookupTabletop);
 // Couverture en multipart (champ "cover", 1 fichier, dans <upload>/tabletop)
 // ou URL distante saisie (champ "coverRemoteUrl", téléchargée dans
 // <upload>/tabletop/). À défaut d'image fournie, la colonne reste VIDE — repli
@@ -72,17 +76,19 @@ router.get('/search/lookup/:id', lookupTabletop);
 // "parentImage", 1 fichier, même volume) ou URL distante ("parentRemoteUrl").
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([{ name: 'cover', maxCount: 1 }, { name: 'parentImage', maxCount: 1 }]),
   createTabletop
 );
 router.get('/:id', getTabletop);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([{ name: 'cover', maxCount: 1 }, { name: 'parentImage', maxCount: 1 }]),
   updateTabletop
 );
 // Le contrôleur autorise aussi un admin à supprimer le jeu d'un autre
 // utilisateur
-router.delete('/:id', deleteTabletop);
+router.delete('/:id', requireNotGuest, deleteTabletop);
 
 module.exports = router;

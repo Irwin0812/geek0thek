@@ -7,7 +7,7 @@
  */
 const express = require('express');
 const { getDashboard } = require('../controllers/dashboardController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 
 const router = express.Router();
 
@@ -18,6 +18,9 @@ const router = express.Router();
 router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
+// COMPTES INVITÉS (guest_readonly) : dashboard INTERDIT (403) — le frontend
+// les redirige vers /partages (collections partagées avec eux).
+router.use(requireNotGuest);
 
 // GET /api/dashboard — « Dernier ajout » unique + stats par bibliothèque.
 router.get('/', getDashboard);

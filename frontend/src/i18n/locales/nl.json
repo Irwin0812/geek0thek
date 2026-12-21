@@ -1163,6 +1163,7 @@
     "menu": "Menu",
     "roleAdmin": "Beheerder",
     "roleUser": "Lid",
+    "roleGuest": "Alleen lezen",
     "myGames": "Mijn videospellen",
     "myMovies": "Mijn films / series",
     "impersonateUser": "Gebruiker verbeelden"

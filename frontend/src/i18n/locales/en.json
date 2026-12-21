@@ -1163,6 +1163,7 @@
     "menu": "Menu",
     "roleAdmin": "Admin",
     "roleUser": "Member",
+    "roleGuest": "Consultation",
     "myGames": "My Video Games",
     "myMovies": "My Movies / Series",
     "impersonateUser": "Impersonate a user"

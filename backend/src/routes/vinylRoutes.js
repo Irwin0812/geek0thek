@@ -16,7 +16,7 @@ const {
   updateVinyl,
   deleteVinyl,
 } = require('../controllers/vinylController');
-const { authenticate, requirePasswordChanged } = require('../middlewares/auth');
+const { authenticate, requirePasswordChanged, requireNotGuest } = require('../middlewares/auth');
 const { upload } = require('../middlewares/upload');
 
 const router = express.Router();
@@ -28,7 +28,10 @@ router.use(authenticate);
 // Sécurité à la première connexion : onboarding obligatoire avant l'API.
 router.use(requirePasswordChanged);
 
-router.get('/', listMyVinyls);
+// COMPTES INVITÉS (guest_readonly) : lecture UNIQUEMENT des collections
+// partagées (/user/:userId + /:id, filtrées par canConsult). Toute mutation,
+// export et collection « personnelle » est refusée en 403.
+router.get('/', requireNotGuest, listMyVinyls);
 router.get('/user/:userId', listVinylsByUser);
 // SUGGESTIONS (menus déroulants du formulaire d'ajout / édition) : valeurs
 // dédupliquées + triées des artistes/groupes et styles/genres déjà présents
@@ -47,6 +50,7 @@ router.get('/suggestions', listVinylSuggestions);
 // enfin repli propre sur img/no_group.jpg.
 router.post(
   '/',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'artistImage', maxCount: 1 },
@@ -56,12 +60,13 @@ router.post(
 router.get('/:id', getVinyl);
 router.put(
   '/:id',
+  requireNotGuest,
   upload.fields([
     { name: 'cover', maxCount: 1 },
     { name: 'artistImage', maxCount: 1 },
   ]),
   updateVinyl
 );
-router.delete('/:id', deleteVinyl);
+router.delete('/:id', requireNotGuest, deleteVinyl);
 
 module.exports = router;
