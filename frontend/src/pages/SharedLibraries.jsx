@@ -128,6 +128,11 @@ export default function SharedLibraries() {
     )
   }, [shares])
 
+  // Membres de l'application (tous sauf moi) — déclaré AVANT allRecipients
+  // (TDZ : un `const` utilisé avant sa déclaration lève ReferenceError au
+  // runtime, minifié « Cannot access 'W' before initialization »).
+  const others = users.filter((u) => u.id !== me.id)
+
   // Tableau « Accès accordés » : les membres de l'application + les comptes
   // invités (guest_readonly). L'interrupteur / la multi-sélection fonctionnent
   // identiquement pour les deux (PUT /library-shares/:recipientId) ; la
@@ -349,8 +354,6 @@ export default function SharedLibraries() {
       document.removeEventListener('keydown', onKey)
     }
   }, [openMenuId])
-
-  const others = users.filter((u) => u.id !== me.id)
 
   return (
     // `lib-shared` : ancre CSS du thème « Médiathèque » (src/themes/library.css,
