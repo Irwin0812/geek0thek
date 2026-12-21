@@ -25,6 +25,14 @@ export default function Login() {
   // alors à l'étape « code à 6 chiffres » (tempToken conservé ici).
   const [totpStep, setTotpStep] = useState(null) // null | { tempToken }
   const [totpCode, setTotpCode] = useState('')
+  // CONNEXION CONSULTATION (comptes invités guest_readonly) : section « Se
+  // connecter (Consultation uniquement) » sous le lien « mot de passe oublié ».
+  // Étape 1 : e-mail du destinataire → POST /auth/guest-otp/request (code à
+  // 8 chiffres envoyé par e-mail). Étape 2 (guestStep = true) : saisie du
+  // code → POST /auth/guest-otp/verify → JWT de session.
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestCode, setGuestCode] = useState('')
+  const [guestStep, setGuestStep] = useState(false)
 
   // ALERTE « Session expirée. » : affichée UNIQUEMENT si le paramètre d'URL
   // ?expired=true est EXPLICITEMENT présent (posé par services/api.js quand un
@@ -112,6 +120,45 @@ export default function Login() {
     setError('')
   }
 
+  // Étape 1 — CONNEXION CONSULTATION : demande du code OTP à 8 chiffres.
+  const requestGuestOtp = async (e) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await api.requestGuestOtp({ email: guestEmail.trim() })
+      setGuestStep(true)
+      setGuestCode('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Étape 2 — CONNEXION CONSULTATION : vérification du code saisi.
+  const verifyGuestOtp = async (e) => {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      const result = await api.verifyGuestOtp({ email: guestEmail.trim(), code: guestCode.trim() })
+      completeLogin(result.token, result.user)
+      finishLogin(result.user)
+    } catch (err) {
+      setError(err.message)
+      setGuestCode('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const backToGuestEmail = () => {
+    setGuestStep(false)
+    setGuestCode('')
+    setError('')
+  }
+
   return (
     <div className="min-h-[100vh] grid place-items-center px-4 py-10">
       <div className="w-full max-w-md">
@@ -138,39 +185,43 @@ export default function Login() {
         )}
 
         {!totpStep ? (
-          <form onSubmit={submit} className="card p-6 space-y-4 shadow-2xl shadow-black/40">
-            <div>
-              <label htmlFor="login" className="label">{t('auth.identifierOrEmail')}</label>
-              <input
-                id="login"
-                className="input"
-                autoComplete="username"
-                placeholder="admin"
-                value={form.login}
-                onChange={(e) => setForm({ ...form, login: e.target.value })}
-                autoFocus
-              />
-            </div>
-            <div>
-              <label htmlFor="password" className="label">{t('auth.password')}</label>
-              <PasswordInput
-                id="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
-            </div>
+          <div className="card p-6 space-y-4 shadow-2xl shadow-black/40">
+            <form onSubmit={submit} className="space-y-4">
+              <div>
+                <label htmlFor="login" className="label">{t('auth.identifierOrEmail')}</label>
+                <input
+                  id="login"
+                  className="input"
+                  autoComplete="username"
+                  placeholder="admin"
+                  value={form.login}
+                  onChange={(e) => setForm({ ...form, login: e.target.value })}
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label htmlFor="password" className="label">{t('auth.password')}</label>
+                <PasswordInput
+                  id="password"
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+              </div>
 
+              <button type="submit" className="btn-primary w-full" disabled={busy}>
+                {busy ? t('auth.loginBusy') : t('auth.login')}
+              </button>
+            </form>
+
+            {/* Message d'erreur COMMUN aux trois formulaires de la carte
+                (connexion normale, consultation étape 1 et étape 2). */}
             {error && (
               <p className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
                 {error}
               </p>
             )}
-
-            <button type="submit" className="btn-primary w-full" disabled={busy}>
-              {busy ? t('auth.loginBusy') : t('auth.login')}
-            </button>
 
             {/* « Mot de passe ou identifiant oublié ? » — page dédiée qui
                 envoie un e-mail (identifiant + lien de réinitialisation). */}
@@ -180,10 +231,66 @@ export default function Login() {
               </Link>
             </div>
 
+            {/* CONNEXION CONSULTATION (comptes invités guest_readonly) —
+                section « Se connecter (Consultation uniquement) » : e-mail du
+                destinataire → code OTP à 8 chiffres envoyé par e-mail. Les
+                membres / admins sont strictement refusés côté serveur (403). */}
+            <div className="border-t border-night-700 pt-4 space-y-3">
+              <p className="text-[12px] font-semibold text-slate-300 text-center">
+                {t('auth.guestTitle')}
+              </p>
+              {!guestStep ? (
+                <form onSubmit={requestGuestOtp} className="space-y-3">
+                  <div>
+                    <label htmlFor="guestEmail" className="label">{t('auth.guestEmail')}</label>
+                    <input
+                      id="guestEmail"
+                      type="email"
+                      className="input"
+                      autoComplete="email"
+                      placeholder="vous@exemple.fr"
+                      value={guestEmail}
+                      onChange={(e) => setGuestEmail(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn-ghost w-full" disabled={busy || !guestEmail.trim()}>
+                    {busy ? t('auth.guestRequestBusy') : t('auth.guestRequest')}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={verifyGuestOtp} className="space-y-3">
+                  <div>
+                    <label htmlFor="guestCode" className="label">{t('auth.guestCode')}</label>
+                    <input
+                      id="guestCode"
+                      className="input text-center tracking-[0.4em] font-mono text-lg"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="00000000"
+                      maxLength={8}
+                      value={guestCode}
+                      onChange={(e) => setGuestCode(e.target.value.replace(/\D/g, ''))}
+                      autoFocus
+                    />
+                  </div>
+                  <button type="submit" className="btn-primary w-full" disabled={busy || guestCode.length !== 8}>
+                    {busy ? t('auth.guestVerifyBusy') : t('auth.guestVerify')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={backToGuestEmail}
+                    className="w-full text-[11px] text-slate-500 hover:text-slate-300 transition-colors"
+                  >
+                    {t('auth.backToLogin')}
+                  </button>
+                </form>
+              )}
+            </div>
+
             <p className="text-[11px] text-slate-500 text-center">
               {t('auth.firstLoginHint')}
             </p>
-          </form>
+          </div>
         ) : (
           // 2FA — deuxième étape : code à 6 chiffres (Google Authenticator).
           <form onSubmit={submitTotp} className="card p-6 space-y-4 shadow-2xl shadow-black/40">

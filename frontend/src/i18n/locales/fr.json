@@ -1358,7 +1358,14 @@
     "resetMismatch": "Le nouveau mot de passe et sa confirmation ne correspondent pas.",
     "resetDone": "Votre mot de passe a été réinitialisé. Vous pouvez maintenant vous connecter.",
     "resetBusy": "Réinitialisation…",
-    "resetSubmit": "Réinitialiser le mot de passe"
+    "resetSubmit": "Réinitialiser le mot de passe",
+    "guestTitle": "Se connecter (Consultation uniquement)",
+    "guestEmail": "Adresse e-mail de l'invitation",
+    "guestRequest": "Envoyer le code",
+    "guestRequestBusy": "Envoi du code…",
+    "guestCode": "Code à 8 chiffres reçu par e-mail",
+    "guestVerify": "Se connecter en consultation",
+    "guestVerifyBusy": "Vérification…"
   },
   "onboarding": {
     "title": "Sécurisez votre compte",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Choisir une bibliothèque",
     "openCollection": "Consulter la collection",
     "librariesCount_one": "{{count}} bibliothèque partagée",
-    "librariesCount_other": "{{count}} bibliothèques partagées"
+    "librariesCount_other": "{{count}} bibliothèques partagées",
+    "guestBadge": "Lecture seule",
+    "guestAddTitle": "Inviter un compte externe (e-mail)",
+    "guestAddHint": "Partagez votre collection à une adresse e-mail hors de l'application : un compte de consultation (lecture seule, sans mot de passe) est créé automatiquement et le destinataire reçoit un e-mail d'invitation avec connexion par code à 8 chiffres.",
+    "guestEmail": "Adresse e-mail",
+    "guestName": "Nom / Prénom / Pseudo",
+    "guestNamePlaceholder": "ex. : Jean Dupont",
+    "guestLibraries": "Bibliothèques à partager",
+    "guestAddButton": "Accès en consultation",
+    "guestAddBusy": "Envoi de l'invitation…",
+    "guestInvalidEmail": "Adresse e-mail invalide.",
+    "guestNoLibrary": "Sélectionnez au moins une bibliothèque à partager.",
+    "guestInvited": "Invitation envoyée à {{name}} (compte de consultation créé, e-mail d'invitation envoyé)."
   },
   "sharedCollection": {
     "title": "Collection de {{name}}",

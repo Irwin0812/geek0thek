@@ -1358,7 +1358,14 @@
     "resetMismatch": "La nueva contraseña y su confirmación no coinciden.",
     "resetDone": "Su contraseña ha sido restablecida. Ya puede iniciar sesión.",
     "resetBusy": "Restableciendo…",
-    "resetSubmit": "Restablecer la contraseña"
+    "resetSubmit": "Restablecer la contraseña",
+    "guestTitle": "Iniciar sesión (solo consulta)",
+    "guestEmail": "Dirección de correo de la invitación",
+    "guestRequest": "Enviar código",
+    "guestRequestBusy": "Enviando código…",
+    "guestCode": "Código de 8 dígitos recibido por correo",
+    "guestVerify": "Iniciar sesión para consulta",
+    "guestVerifyBusy": "Verificando…"
   },
   "onboarding": {
     "title": "Protege tu cuenta",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Elegir una biblioteca",
     "openCollection": "Ver la colección",
     "librariesCount_one": "{{count}} biblioteca compartida",
-    "librariesCount_other": "{{count}} bibliotecas compartidas"
+    "librariesCount_other": "{{count}} bibliotecas compartidas",
+    "guestBadge": "Solo lectura",
+    "guestAddTitle": "Invitar una cuenta externa (correo)",
+    "guestAddHint": "Comparta su colección con una dirección de correo fuera de la aplicación: se crea automáticamente una cuenta de consulta (solo lectura, sin contraseña) y el destinatario recibe un correo de invitación con inicio de sesión por código de 8 dígitos.",
+    "guestEmail": "Dirección de correo",
+    "guestName": "Nombre / Apellido / Alias",
+    "guestNamePlaceholder": "p. ej. Juan Pérez",
+    "guestLibraries": "Bibliotecas a compartir",
+    "guestAddButton": "Acceso en consulta",
+    "guestAddBusy": "Enviando invitación…",
+    "guestInvalidEmail": "Dirección de correo no válida.",
+    "guestNoLibrary": "Seleccione al menos una biblioteca para compartir.",
+    "guestInvited": "Invitación enviada a {{name}} (cuenta de consulta creada, correo de invitación enviado)."
   },
   "sharedCollection": {
     "title": "Colección de {{name}}",

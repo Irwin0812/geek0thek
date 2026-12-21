@@ -19,6 +19,7 @@ const {
   deleteUser,
   listLibraryShares,
   createLibraryShare,
+  createGuestShare,
   setLibraryShares,
   deleteLibraryShare,
   setupTotp,
@@ -63,6 +64,10 @@ router.put('/me', uploadAvatar.single('avatar'), updateMe);
 // ------------------------------------------------------------
 router.get('/library-shares', listLibraryShares);
 router.post('/library-shares', createLibraryShare);
+// COMPTES INVITÉS LECTURE SEULE (guest_readonly) : partage d'une collection à
+// une adresse e-mail EXTERNE — le compte invité est créé automatiquement et
+// reçoit un e-mail d'invitation (connexion par code OTP, cf. authController).
+router.post('/library-shares/guest', createGuestShare);
 // Définition ATOMIQUE des scopes d'un destinataire (partage granulaire
 // multi-bibliothèques) : body { scopes: string[], [ownerId] }. Déclaré AVANT
 // toute route paramétrée /:id.

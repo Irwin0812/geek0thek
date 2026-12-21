@@ -1358,7 +1358,14 @@
     "resetMismatch": "The new password and its confirmation do not match.",
     "resetDone": "Your password has been reset. You can now sign in.",
     "resetBusy": "Resetting…",
-    "resetSubmit": "Reset the password"
+    "resetSubmit": "Reset the password",
+    "guestTitle": "Sign in (Consultation only)",
+    "guestEmail": "Invitation e-mail address",
+    "guestRequest": "Send code",
+    "guestRequestBusy": "Sending code…",
+    "guestCode": "8-digit code received by e-mail",
+    "guestVerify": "Sign in for consultation",
+    "guestVerifyBusy": "Verifying…"
   },
   "onboarding": {
     "title": "Secure your account",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Choose a library",
     "openCollection": "Browse the collection",
     "librariesCount_one": "{{count}} shared library",
-    "librariesCount_other": "{{count}} shared libraries"
+    "librariesCount_other": "{{count}} shared libraries",
+    "guestBadge": "Read-only",
+    "guestAddTitle": "Invite an external account (e-mail)",
+    "guestAddHint": "Share your collection with an e-mail address outside the application: a read-only consultation account (no password) is created automatically and the recipient gets an invitation e-mail with 8-digit code sign-in.",
+    "guestEmail": "E-mail address",
+    "guestName": "First / Last name / Alias",
+    "guestNamePlaceholder": "e.g. John Smith",
+    "guestLibraries": "Libraries to share",
+    "guestAddButton": "Consultation access",
+    "guestAddBusy": "Sending invitation…",
+    "guestInvalidEmail": "Invalid e-mail address.",
+    "guestNoLibrary": "Select at least one library to share.",
+    "guestInvited": "Invitation sent to {{name}} (consultation account created, invitation e-mail sent)."
   },
   "sharedCollection": {
     "title": "{{name}}'s collection",

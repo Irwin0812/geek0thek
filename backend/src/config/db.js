@@ -1397,6 +1397,34 @@ const MIGRATIONS = [
          'ALTER TABLE impersonation_sessions ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;',
        ],
      },
+      // COMPTES INVITÉS LECTURE SEULE (guest_readonly) + CODES OTP DE CONNEXION
+      // — cf. database/migrations/022_guest_readonly_otp.sql.
+      //   users.role : élargissement de la contrainte CHECK à
+      //   ('admin','user','guest_readonly') : un compte invité est créé
+      //   automatiquement quand une collection est partagée à une adresse
+      //   e-mail EXTERNE (pas encore enregistrée). Il n'a aucun droit
+      //   d'hébergement, ne peut pas être impersonné et ne se connecte
+      //   jamais par mot de passe — uniquement via code OTP (table ci-dessous).
+      //   otp_codes : codes à 8 chiffres à usage unique (seul le HACHAGE
+      //   SHA-256 est stocké), expiration courte (10 min), compteur de
+      //   tentatives (max 5) et horodatage de consommation.
+      {
+        name: 'guest_readonly.otp',
+        statements: [
+          'ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;',
+          `ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'user', 'guest_readonly'));`,
+          `CREATE TABLE IF NOT EXISTS otp_codes (
+             id BIGSERIAL PRIMARY KEY,
+             user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             code_hash VARCHAR(64) NOT NULL UNIQUE,
+             expires_at TIMESTAMPTZ NOT NULL,
+             attempts INTEGER NOT NULL DEFAULT 0,
+             used_at TIMESTAMPTZ,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+           );`,
+          'CREATE INDEX IF NOT EXISTS idx_otp_codes_user ON otp_codes(user_id);',
+        ],
+      },
 ];
 
 /**

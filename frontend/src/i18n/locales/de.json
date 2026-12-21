@@ -1358,7 +1358,14 @@
     "resetMismatch": "Das neue Passwort und seine Bestätigung stimmen nicht überein.",
     "resetDone": "Ihr Passwort wurde zurückgesetzt. Sie können sich jetzt anmelden.",
     "resetBusy": "Wird zurückgesetzt…",
-    "resetSubmit": "Passwort zurücksetzen"
+    "resetSubmit": "Passwort zurücksetzen",
+    "guestTitle": "Anmelden (nur Konsultation)",
+    "guestEmail": "E-Mail-Adresse der Einladung",
+    "guestRequest": "Code senden",
+    "guestRequestBusy": "Code wird gesendet…",
+    "guestCode": "8-stelliger Code per E-Mail erhalten",
+    "guestVerify": "Für Konsultation anmelden",
+    "guestVerifyBusy": "Wird geprüft…"
   },
   "onboarding": {
     "title": "Sichern Sie Ihr Konto",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Bibliothek auswählen",
     "openCollection": "Sammlung ansehen",
     "librariesCount_one": "{{count}} geteilte Bibliothek",
-    "librariesCount_other": "{{count}} geteilte Bibliotheken"
+    "librariesCount_other": "{{count}} geteilte Bibliotheken",
+    "guestBadge": "Nur Lesezugriff",
+    "guestAddTitle": "Externes Konto einladen (E-Mail)",
+    "guestAddHint": "Teilen Sie Ihre Sammlung mit einer E-Mail-Adresse außerhalb der Anwendung: Ein Lese-Konto (ohne Passwort) wird automatisch erstellt und der Empfänger erhält eine Einladung per E-Mail mit 8-stelligem Code.",
+    "guestEmail": "E-Mail-Adresse",
+    "guestName": "Vor- / Nachname / Alias",
+    "guestNamePlaceholder": "z. B. Max Mustermann",
+    "guestLibraries": "Zu teilende Bibliotheken",
+    "guestAddButton": "Konsultationszugang",
+    "guestAddBusy": "Einladung wird gesendet…",
+    "guestInvalidEmail": "Ungültige E-Mail-Adresse.",
+    "guestNoLibrary": "Wählen Sie mindestens eine Bibliothek aus.",
+    "guestInvited": "Einladung an {{name}} gesendet (Konsultationskonto erstellt, Einladung per E-Mail versendet)."
   },
   "sharedCollection": {
     "title": "Sammlung von {{name}}",

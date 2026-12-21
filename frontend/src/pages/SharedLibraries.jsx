@@ -110,6 +110,77 @@ export default function SharedLibraries() {
 
   const checkedFor = (u) => grantedByRecipient.get(u.id) || new Set()
 
+  // COMPTES INVITÉS (guest_readonly) : destinataires créés depuis un partage à
+  // une adresse e-mail EXTERNE. Ils n'apparaissent PAS dans GET /users/all
+  // (exclus côté backend) — on les extrait des partages accordés (user.role =
+  // 'guest_readonly') pour les lister dans le tableau avec le badge
+  // « Lecture seule ». Un invité révoqué (dernier partage retiré) est supprimé
+  // EN ENTIER côté backend (partages, codes OTP, compte) et disparaît ici.
+  const guestRecipients = useMemo(() => {
+    const map = new Map()
+    for (const share of shares.sharedWith || []) {
+      const u = share.user
+      if (!u || u.role !== 'guest_readonly') continue
+      if (!map.has(u.id)) map.set(u.id, u)
+    }
+    return [...map.values()].sort((a, b) =>
+      String(a.lastName || '').localeCompare(String(b.lastName || ''))
+    )
+  }, [shares])
+
+  // Tableau « Accès accordés » : les membres de l'application + les comptes
+  // invités (guest_readonly). L'interrupteur / la multi-sélection fonctionnent
+  // identiquement pour les deux (PUT /library-shares/:recipientId) ; la
+  // révocation totale d'un invité déclenche le nettoyage complet du compte.
+  const allRecipients = [...others, ...guestRecipients]
+
+  // Formulaire d'ajout MANUEL d'un invité (e-mail externe) : reste disponible
+  // après chaque ajout (on peut inviter plusieurs adresses).
+  const [guestForm, setGuestForm] = useState({ email: '', name: '' })
+  const [guestScopes, setGuestScopes] = useState(new Set())
+  const [guestBusy, setGuestBusy] = useState(false)
+  const [guestError, setGuestError] = useState('')
+
+  const toggleGuestScope = (scope) => {
+    setGuestScopes((prev) => {
+      const next = new Set(prev)
+      if (next.has(scope)) next.delete(scope)
+      else next.add(scope)
+      return next
+    })
+  }
+
+  // « Accès en consultation » : crée le compte invité guest_readonly (si
+  // l'adresse est externe) + pose les partages + e-mail d'invitation.
+  const addGuest = async (e) => {
+    e.preventDefault()
+    if (guestBusy) return
+    setGuestError('')
+    const email = guestForm.email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setGuestError(t('sharedLibraries.guestInvalidEmail'))
+      return
+    }
+    const scopes = LIBRARY_SCOPES.filter((s) => guestScopes.has(s))
+    if (scopes.length === 0) {
+      setGuestError(t('sharedLibraries.guestNoLibrary'))
+      return
+    }
+    setGuestBusy(true)
+    try {
+      await api.libraryShares.createGuest({ email, name: guestForm.name.trim(), scopes })
+      await load()
+      flash('sharedLibraries.guestInvited', { name: `${guestForm.name.trim()} (${email})` })
+      // Le bloc reste disponible : on vide le formulaire pour inviter une
+      // autre adresse (les bibliothèques cochées sont conservées).
+      setGuestForm({ email: '', name: '' })
+    } catch (err) {
+      setGuestError(err.message)
+    } finally {
+      setGuestBusy(false)
+    }
+  }
+
   // Accès REÇUS, regroupés par PROPRIÉTAIRE : une seule ligne par émetteur dans
   // « Collections partagées avec moi » (plus une ligne dupliquée par
   // bibliothèque partagée). Chaque entrée porte l'ensemble des scopes réellement
@@ -305,7 +376,7 @@ export default function SharedLibraries() {
 
         {loadError ? (
           <p className="px-4 py-4 text-sm text-rose-400">{loadError}</p>
-        ) : others.length === 0 ? (
+        ) : allRecipients.length === 0 ? (
           <p className="px-4 py-6 text-sm text-slate-500">{t('sharedLibraries.noOtherUsers')}</p>
         ) : (
           <table className="w-full text-sm min-w-[640px]">
@@ -318,18 +389,29 @@ export default function SharedLibraries() {
               </tr>
             </thead>
             <tbody>
-              {others.map((u) => {
+              {allRecipients.map((u) => {
                 const checked = checkedFor(u)
                 const granted = checked.size > 0
                 const busy = busyId === u.id
                 const menuOpen = openMenuId === u.id
+                const isGuest = u.role === 'guest_readonly'
                 return (
                   <tr key={u.id} className="border-b border-night-700/50 hover:bg-night-700/20">
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="flex items-center gap-3">
                         <Avatar user={u} size={36} />
                         <div>
-                          <div className="font-semibold text-slate-100">{u.firstName} {u.lastName}</div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-100">{u.firstName} {u.lastName}</span>
+                            {/* Badge « Lecture seule » : compte INVITÉ (guest_readonly)
+                                créé depuis un partage à une adresse e-mail externe —
+                                aucun mot de passe, connexion par code OTP uniquement. */}
+                            {isGuest && (
+                              <span className="badge shrink-0 rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300">
+                                {t('sharedLibraries.guestBadge')}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-slate-500">{u.email}</div>
                         </div>
                       </div>
@@ -435,6 +517,73 @@ export default function SharedLibraries() {
             </tbody>
           </table>
         )}
+
+        {/* --- Ajout MANUEL d'un invité (e-mail EXTERNE) — COMPTES INVITÉS
+            LECTURE SEULE (guest_readonly). Le bloc reste disponible après
+            chaque ajout : on peut inviter plusieurs adresses. Le compte est
+            créé automatiquement côté backend + e-mail d'invitation (connexion
+            par code OTP à 8 chiffres, section « Se connecter (Consultation
+            uniquement) » de /login). */}
+        <div className="border-t border-night-700/60 px-4 py-4">
+          <h3 className="text-sm font-bold text-slate-200">{t('sharedLibraries.guestAddTitle')}</h3>
+          <p className="mt-1 text-xs text-slate-500">{t('sharedLibraries.guestAddHint')}</p>
+
+          <form onSubmit={addGuest} className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="guestEmail" className="label">{t('sharedLibraries.guestEmail')}</label>
+              <input
+                id="guestEmail"
+                type="email"
+                className="input"
+                autoComplete="off"
+                placeholder="ami@exemple.fr"
+                value={guestForm.email}
+                onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })}
+              />
+            </div>
+            <div>
+              <label htmlFor="guestName" className="label">{t('sharedLibraries.guestName')}</label>
+              <input
+                id="guestName"
+                className="input"
+                autoComplete="off"
+                placeholder={t('sharedLibraries.guestNamePlaceholder')}
+                value={guestForm.name}
+                onChange={(e) => setGuestForm({ ...guestForm, name: e.target.value })}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <span className="label">{t('sharedLibraries.guestLibraries')}</span>
+              <div className="flex flex-wrap gap-2">
+                {LIBRARY_SCOPES.map((scope) => (
+                  <label key={scope} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors ${
+                    guestScopes.has(scope)
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-night-600/60 bg-night-700/30 text-slate-400 hover:border-night-500'
+                  }`}>
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-emerald-500"
+                      checked={guestScopes.has(scope)}
+                      onChange={() => toggleGuestScope(scope)}
+                    />
+                    {t(`sharedLibraries.scope_${scope}`)}
+                  </label>
+                ))}
+              </div>
+            </div>
+            {guestError && (
+              <p className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 sm:col-span-2">
+                {guestError}
+              </p>
+            )}
+            <div className="sm:col-span-2">
+              <button type="submit" className="btn-primary" disabled={guestBusy}>
+                {guestBusy ? t('sharedLibraries.guestAddBusy') : t('sharedLibraries.guestAddButton')}
+              </button>
+            </div>
+          </form>
+        </div>
       </section>
 
       {/* --- Collections partagées avec moi (accès reçus) ---

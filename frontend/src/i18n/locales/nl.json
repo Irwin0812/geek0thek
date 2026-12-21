@@ -1358,7 +1358,14 @@
     "resetMismatch": "Het nieuwe wachtwoord en de bevestiging komen niet overeen.",
     "resetDone": "Uw wachtwoord is opnieuw ingesteld. U kunt nu aanmelden.",
     "resetBusy": "Opnieuw instellen…",
-    "resetSubmit": "Wachtwoord opnieuw instellen"
+    "resetSubmit": "Wachtwoord opnieuw instellen",
+    "guestTitle": "Inloggen (alleen consultatie)",
+    "guestEmail": "E-mailadres van de uitnodiging",
+    "guestRequest": "Code verzenden",
+    "guestRequestBusy": "Code wordt verzonden…",
+    "guestCode": "8-cijferige code per e-mail ontvangen",
+    "guestVerify": "Inloggen voor consultatie",
+    "guestVerifyBusy": "Bevestiging…"
   },
   "onboarding": {
     "title": "Beveilig je account",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Kies een bibliotheek",
     "openCollection": "Collectie bekijken",
     "librariesCount_one": "{{count}} gedeelde bibliotheek",
-    "librariesCount_other": "{{count}} gedeelde bibliotheken"
+    "librariesCount_other": "{{count}} gedeelde bibliotheken",
+    "guestBadge": "Alleen lezen",
+    "guestAddTitle": "Externe account uitnodigen (e-mail)",
+    "guestAddHint": "Deel uw collectie met een e-mailadres buiten de applicatie: er wordt automatisch een consultatieaccount (alleen lezen, zonder wachtwoord) aangemaakt en de ontvanger krijgt een uitnodigingsmail met inloggen via 8-cijferige code.",
+    "guestEmail": "E-mailadres",
+    "guestName": "Voornaam / Achternaam / Alias",
+    "guestNamePlaceholder": "bijv. Jan Jansen",
+    "guestLibraries": "Bibliotheken om te delen",
+    "guestAddButton": "Consultatie-toegang",
+    "guestAddBusy": "Uitnodiging wordt verzonden…",
+    "guestInvalidEmail": "Ongeldig e-mailadres.",
+    "guestNoLibrary": "Selecteer ten minste één bibliotheek om te delen.",
+    "guestInvited": "Uitnodiging verzonden naar {{name}} (consultatieaccount aangemaakt, uitnodigingsmail verzonden)."
   },
   "sharedCollection": {
     "title": "Collectie van {{name}}",

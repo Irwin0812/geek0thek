@@ -99,6 +99,13 @@ async function impersonate(req, res, next) {
     if (target.is_active === false) {
       return res.status(409).json({ error: 'Ce compte est désactivé : impersonation impossible.' });
     }
+    // Garde 2bis — COMPTES INVITÉS (guest_readonly) : jamais impersonnables.
+    // Un invité est un compte de consultation créé depuis un partage à une
+    // adresse e-mail externe : il n'a aucun droit d'hébergement et son accès
+    // se limite strictement aux bibliothèques qui lui sont partagées.
+    if (target.role === 'guest_readonly') {
+      return res.status(403).json({ error: 'Un compte invité (consultation) ne peut pas être incarné.' });
+    }
     // Garde 3 — MOT DE PASSE PAR DÉFAUT : un compte qui n'a PAS ENCORE changé
     // son mot de passe de première installation (drapeau must_change_password
     // = TRUE, ou password_changed_at NULL — les deux sont posés/retirés en

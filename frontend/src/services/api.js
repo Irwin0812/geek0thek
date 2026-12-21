@@ -147,6 +147,15 @@ export const api = {
   forgotPassword: (identifier) => request('/auth/forgot-password', { method: 'POST', body: { identifier } }),
   // Réinitialisation via le lien de l'e-mail — body { token, newPassword }.
   resetPassword: (payload) => request('/auth/reset-password', { method: 'POST', body: payload }),
+  // CONNEXION CONSULTATION (comptes invités guest_readonly) — code OTP à
+  // 8 chiffres. Section « Se connecter (Consultation uniquement) » de /login.
+  //   request : body { email } -> { ok: true } (code envoyé par e-mail,
+  //             valable 10 min, max 5 tentatives ; 429 si demandé < 1 min).
+  //   verify  : body { email, code } -> { token, user } (session complète).
+  // Les erreurs renvoient 400/403 (JAMAIS 401) : un membre / admin est
+  // strictement refusé (403), jamais de session par OTP pour ces rôles.
+  requestGuestOtp: (payload) => request('/auth/guest-otp/request', { method: 'POST', body: payload }),
+  verifyGuestOtp: (payload) => request('/auth/guest-otp/verify', { method: 'POST', body: payload }),
 
   // --- 2FA (Google Authenticator / TOTP) — configuration depuis le profil ---
   totp: {
@@ -218,6 +227,11 @@ export const api = {
   libraryShares: {
     list: () => request('/users/library-shares'),
     create: (payload) => request('/users/library-shares', { method: 'POST', body: payload }),
+    // COMPTES INVITÉS (guest_readonly) : partage à une adresse e-mail EXTERNE.
+    // Body { email, [name], scopes: string[] } -> { user, scopes } : le compte
+    // invité est créé automatiquement + e-mail d'invitation (connexion par
+    // code OTP). Le bloc d'ajout reste disponible après chaque ajout.
+    createGuest: (payload) => request('/users/library-shares/guest', { method: 'POST', body: payload }),
     set: (recipientId, payload) => request(`/users/library-shares/${recipientId}`, { method: 'PUT', body: payload }),
     remove: (id) => request(`/users/library-shares/${id}`, { method: 'DELETE' }),
   },

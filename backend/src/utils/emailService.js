@@ -391,11 +391,96 @@ function notifyDonationThankYou({ to, firstName }) {
   });
 }
 
+// ------------------------------------------------------------
+// Déclencheur n°6 — INVITATION D'UN COMPTE INVITÉ (guest_readonly).
+// Envoié au DESTINATAIRE d'un partage de collection à une adresse e-mail
+// EXTERNE : un compte de consultation a été créé pour lui. Le lien pointe
+// vers la page de connexion — le destinataire utilise la section
+// « Se connecter (Consultation uniquement) » + code OTP à 8 chiffres.
+// SÉCURITÉ : aucun jeton / mot de passe dans le lien (URL publique /login).
+// ------------------------------------------------------------
+/**
+ * @param {object} p
+ * @param {string} p.to              adresse e-mail du destinataire (invité)
+ * @param {string} [p.recipientName] nom du destinataire (pour la salutation)
+ * @param {string} p.ownerName       nom du propriétaire qui ouvre l'accès
+ */
+function notifyGuestInvited({ to, recipientName, ownerName }) {
+  const prenom = escapeHtml(recipientName || '');
+  const salutation = prenom ? `Bonjour ${prenom}` : 'Bonjour';
+  // Lien GÉNÉRIQUE vers la page de connexion (section consultation) : aucun
+  // jeton, mot de passe ou identifiant de l'émetteur n'est transmis.
+  const loginUrl = `${appBaseUrl()}/login`;
+  const body = `
+    <p>${salutation},</p>
+    <p><strong>${escapeHtml(ownerName)}</strong> vous a ouvert l'accès en consultation à ses collections sur <strong>Geek0thek</strong>.</p>
+    <p>Un compte de consultation (lecture seule) a été créé pour vous. Pour y accéder :</p>
+    <ol>
+      <p style="margin:4px 0;">1. Rendez-vous sur ${appLink('la page de connexion', loginUrl)} ;</p>
+      <p style="margin:4px 0;">2. Utilisez la section <strong>« Se connecter (Consultation uniquement) »</strong> en bas de la page ;</p>
+      <p style="margin:4px 0;">3. Saisissez votre adresse e-mail et cliquez sur <strong>« Envoyer le code »</strong> ;</p>
+      <p style="margin:4px 0;">4. Saisissez le <strong>code à 8 chiffres</strong> reçu par e-mail.</p>
+    </ol>
+    <p style="color:#94a3b8;font-size:13px;">Votre accès est en lecture seule et limité aux bibliothèques qui vous ont été partagées. Si vous n'êtes pas à l'origine de cette invitation, ignorez ce message.</p>`;
+  return sendMail({
+    to,
+    subject: `Invitation : consultation des collections de ${ownerName} sur Geek0thek`,
+    html: layout('Invitation à la consultation', body),
+    text:
+      `${salutation},\n\n` +
+      `${ownerName} vous a ouvert l'accès en consultation à ses collections sur Geek0thek.\n` +
+      `Un compte de consultation (lecture seule) a été créé pour vous. Pour y accéder :\n` +
+      `1. Rendez-vous sur ${loginUrl} ;\n` +
+      `2. Utilisez la section « Se connecter (Consultation uniquement) » en bas de la page ;\n` +
+      `3. Saisissez votre adresse e-mail et cliquez sur « Envoyer le code » ;\n` +
+      `4. Saisissez le code à 8 chiffres reçu par e-mail.\n\n` +
+      `Votre accès est en lecture seule et limité aux bibliothèques qui vous ont été partagées.\n`,
+  });
+}
+
+// ------------------------------------------------------------
+// Déclencheur n°7 — CODE OTP DE CONNEXION (comptes invités guest_readonly).
+// Envoié au DESTINATAIRE dès qu'il demande un code depuis la section
+// « Se connecter (Consultation uniquement) » de /login. Le code à 8 chiffres
+// est aléatoire, valable 10 minutes, à usage unique et limité à 5 tentatives
+// de saisie (cf. controllers/authController.js -> requestGuestOtp /
+// verifyGuestOtp). Seul son HACHAGE SHA-256 est stocké en base (otp_codes).
+// ------------------------------------------------------------
+/**
+ * @param {object} p
+ * @param {string} p.to              adresse e-mail du destinataire (invité)
+ * @param {string} [p.recipientName] nom du destinataire (pour la salutation)
+ * @param {string} p.code            code à 8 chiffres (valable 10 min, usage unique)
+ */
+function notifyGuestOtpCode({ to, recipientName, code }) {
+  const prenom = escapeHtml(recipientName || '');
+  const salutation = prenom ? `Bonjour ${prenom}` : 'Bonjour';
+  const body = `
+    <p>${salutation},</p>
+    <p>Votre code de connexion à la consultation Geek0thek est :</p>
+    <p style="text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#0f172a;margin:20px 0;">${escapeHtml(code)}</p>
+    <p>Ce code est valable <strong>10 minutes</strong>, à usage unique (5 tentatives de saisie maximum).</p>
+    <p style="color:#94a3b8;font-size:13px;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre accès reste inchangé.</p>`;
+  return sendMail({
+    to,
+    subject: 'Votre code de consultation Geek0thek',
+    html: layout('Code de connexion (consultation)', body),
+    text:
+      `${salutation},\n\n` +
+      `Votre code de connexion à la consultation Geek0thek est :\n\n` +
+      `   ${code}\n\n` +
+      `Ce code est valable 10 minutes, à usage unique (5 tentatives de saisie maximum).\n\n` +
+      `Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre accès reste inchangé.\n`,
+  });
+}
+
 module.exports = {
   isConfigured,
   sendMail,
   notifyAccountCreated,
   notifyLibraryShared,
+  notifyGuestInvited,
+  notifyGuestOtpCode,
   notifyPasswordReset,
   notifyPasswordReminder,
   notifyDonationThankYou,

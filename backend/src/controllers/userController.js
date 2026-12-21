@@ -6,6 +6,7 @@
  * the Free Software Foundation, either version 3 of the License.
  */
 const path = require('path');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const env = require('../config/env');
 const { query } = require('../config/db');
@@ -938,7 +939,7 @@ async function listAllUsers(req, res, next) {
               (SELECT COUNT(*) FROM vinyls v WHERE v.user_id = u.id)::int AS vinyl_count,
               (SELECT COUNT(*) FROM comics c WHERE c.user_id = u.id)::int AS comic_count
        FROM users u
-       WHERE u.is_active = TRUE
+        WHERE u.is_active = TRUE AND u.role <> 'guest_readonly'
        ORDER BY u.last_name ASC, u.first_name ASC`
     );
     return res.json({
@@ -973,6 +974,154 @@ async function listAllUsers(req, res, next) {
 // d'affichage (onglets / badges) : vinyls, comics, books, movies, games, tabletop.
 const SHARE_SCOPES = ['vinyls', 'comics', 'books', 'movies', 'games', 'tabletop', 'all'];
 
+// ------------------------------------------------------------
+// COMPTES INVITÉS LECTURE SEULE (guest_readonly) — partage à une
+// adresse e-mail EXTERNE (pas encore enregistrée dans l'application).
+//   - Le compte invité est créé automatiquement au premier partage :
+//     rôle 'guest_readonly', AUCUN mot de passe utilisable (hash bcrypt
+//     aléatoire — la connexion par mot de passe est impossible),
+//     must_change_password = FALSE (pas d'onboarding), is_public = FALSE.
+//   - Il ne se connecte QUE via le code OTP à 8 chiffres envoyé par
+//     e-mail (POST /api/auth/guest-otp/request + /verify, cf.
+//     authController.js) — section « Se connecter (Consultation
+//     uniquement) » de la page /login.
+//   - RÉVOCATION : retirer le dernier partage d'un invité supprime TOUS
+//     ses partages, ses codes OTP et son compte (cleanupGuestAccount) —
+//     les JWT en cours sont automatiquement invalidés car le middleware
+//     authenticate re-requête la table users à chaque requête.
+//   - Jamais impersonnable (garde dans adminImpersonateController.js).
+// ------------------------------------------------------------
+
+/**
+ * Crée (ou réutilise) le compte invité guest_readonly d'une adresse e-mail
+ * externe. Le login est déterministe et unique : « guest_ » + partie locale
+ * de l'e-mail (sanitisée) + 6 premiers caractères du SHA-256 de l'adresse
+ * (garantit l'unicité même si deux adresses partagent la partie locale).
+ */
+async function ensureGuestUser(email, recipientName) {
+  const normalized = String(email).trim().toLowerCase();
+  // Un compte EXISTANT (quel que soit son rôle) porte déjà cette adresse :
+  // on le réutilise tel quel (le partage est simplement ajouté).
+  const { rows: existing } = await query('SELECT * FROM users WHERE lower(email) = $1', [normalized]);
+  if (existing[0]) return existing[0];
+
+  const localPart = normalized.split('@')[0].replace(/[^a-z0-9._-]/g, '').slice(0, 40) || 'invite';
+  const digest = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 6);
+  let login = `guest_${localPart}_${digest}`.slice(0, 80);
+  // Collision de login (quasi impossible) : on allonge le suffixe aléatoire.
+  for (let i = 0; i < 5; i += 1) {
+    const { rows: clash } = await query('SELECT id FROM users WHERE login = $1', [login]);
+    if (clash.length === 0) break;
+    login = `guest_${localPart}_${digest}${crypto.randomInt(100, 999)}`.slice(0, 80);
+  }
+  // Mot de passe JAMAIS utilisable : hash bcrypt d'une chaîne aléatoire —
+  // la connexion par mot de passe est impossible (aucun mot de passe connu).
+  const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+  const { rows } = await query(
+    `INSERT INTO users (last_name, first_name, email, login, password_hash, role, is_public, is_active, must_change_password)
+     VALUES ($1, $2, $3, $4, $5, 'guest_readonly', FALSE, TRUE, FALSE) RETURNING *`,
+    [String(recipientName || '').trim() || 'Invité', localPart, normalized, login, passwordHash]
+  );
+  return rows[0];
+}
+
+/**
+ * Nettoyage COMPLET d'un compte invité révoqué (guest_readonly UNIQUEMENT —
+ * jamais appelé pour un membre / admin) :
+ *   1. suppression de TOUS ses partages (tous propriétaires),
+ *   2. suppression de TOUS ses codes OTP (otp_codes),
+ *   3. suppression du compte (users) — les autres tables liées tombent en
+ *      cascade ; les JWT en cours sont immédiatement inopérants car le
+ *      middleware authenticate re-requête users à chaque requête (401).
+ */
+async function cleanupGuestAccount(userId) {
+  await query('DELETE FROM library_shares WHERE granted_to_id = $1', [userId]);
+  try {
+    await query('DELETE FROM otp_codes WHERE user_id = $1', [userId]);
+  } catch { /* table absente (migration non jouée) : sans objet */ }
+  await query('DELETE FROM users WHERE id = $1 AND role = $2', [userId, 'guest_readonly']);
+}
+
+/**
+ * POST /api/users/library-shares/guest — partage d'une collection à une
+ * adresse e-mail EXTERNE (compte invité guest_readonly créé automatiquement).
+ * Body : { email, [name], scopes: string[] }
+ *   - email : adresse externe du destinataire (requis, validée) ;
+ *   - name  : nom / prénom (ou pseudo) du destinataire (facultatif) ;
+ *   - scopes : bibliothèques à partager (les 6, sans « all ») — au moins une.
+ * Renvoie le compte invité créé/réutilisé + les partages posés. Déclenche
+ * l'e-mail d'INVITATION (lien vers la connexion consultation, cf.
+ * emailService.notifyGuestInvited).
+ */
+async function createGuestShare(req, res, next) {
+  try {
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+    }
+    const rawScopes = Array.isArray(body.scopes) ? body.scopes : [];
+    const target = [...new Set(rawScopes.map((s) => String(s).trim().toLowerCase()))];
+    for (const s of target) {
+      if (!SHARE_SCOPES.includes(s) || s === 'all') {
+        return res.status(400).json({ error: `Bibliothèque invalide : « ${s} ».` });
+      }
+    }
+    if (target.length === 0) {
+      return res.status(400).json({ error: 'Sélectionnez au moins une bibliothèque à partager.' });
+    }
+
+    const owner = req.user; // un invité ne peut pas partager (jamais authentifié ici)
+    // Nom / prénom (ou pseudo) du DESTINATAIRE saisi dans le formulaire —
+    // stocké en last_name (affichage « Prénom Nom » du frontend).
+    const recipientName = String(body.name || '').trim();
+    const guest = await ensureGuestUser(email, recipientName);
+    if (guest.id === owner.id) {
+      return res.status(400).json({ error: 'Impossible de partager une collection avec soi-même.' });
+    }
+
+    // Réconciliation idempotente des partages (même pattern que setLibraryShares).
+    const { rows: before } = await query(
+      'SELECT scope FROM library_shares WHERE owner_id = $1 AND granted_to_id = $2',
+      [owner.id, guest.id]
+    );
+    const hadAccess = before.length > 0;
+    await query('DELETE FROM library_shares WHERE owner_id = $1 AND granted_to_id = $2', [owner.id, guest.id]);
+    for (const scope of target) {
+      await query(
+        `INSERT INTO library_shares (owner_id, granted_to_id, scope, created_by)
+         VALUES ($1, $2, $3, $4)`,
+        [owner.id, guest.id, scope, owner.id]
+      );
+    }
+
+    // E-mail d'INVITATION (nouveau compte OU ré-activation après révocation) :
+    // lien vers la page de connexion — le destinataire utilise la section
+    // « Se connecter (Consultation uniquement) » + code OTP à 8 chiffres.
+    if (!hadAccess) {
+      emailService.notifyGuestInvited({
+        to: guest.email,
+        recipientName: recipientName || guest.last_name,
+        ownerName: `${owner.first_name} ${owner.last_name}`.trim(),
+      }).catch(() => {});
+    }
+
+    return res.status(201).json({
+      user: {
+        id: guest.id,
+        login: guest.login,
+        firstName: guest.first_name,
+        lastName: guest.last_name,
+        email: guest.email,
+        role: guest.role,
+      },
+      scopes: target,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 /** Construit le DTO d'un partage à partir d'une ligne jointe (ls.* + u.*). */
 function shareDto(row) {
   return {
@@ -985,6 +1134,10 @@ function shareDto(row) {
       firstName: row.first_name,
       lastName: row.last_name,
       email: row.email,
+      // Rôle du destinataire : 'guest_readonly' = compte INVITÉ créé depuis un
+      // partage à une adresse e-mail externe (badge « Lecture seule » + révocation
+      // avec nettoyage complet du compte, cf. cleanupGuestAccount).
+      role: row.role || 'user',
     },
   };
 }
@@ -999,13 +1152,13 @@ async function listLibraryShares(req, res, next) {
   try {
     const me = req.user.id;
     const { rows: shared } = await query(
-      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email
+      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email, u.role
        FROM library_shares ls JOIN users u ON u.id = ls.granted_to_id
        WHERE ls.owner_id = $1 ORDER BY ls.created_at DESC`,
       [me]
     );
     const { rows: received } = await query(
-      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email
+      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email, u.role
        FROM library_shares ls JOIN users u ON u.id = ls.owner_id
        WHERE ls.granted_to_id = $1 ORDER BY ls.created_at DESC`,
       [me]
@@ -1187,9 +1340,23 @@ async function setLibraryShares(req, res, next) {
       }).catch(() => {});
     }
 
+    // RÉVOCATION D'UN INVITÉ (guest_readonly UNIQUEMENT — jamais un membre /
+    // admin) : révocation TOTALE (scopes = []) d'un destinataire invité sans
+    // AUCUN autre partage subsistant → suppression complète du compte invité
+    // (partages restants, codes OTP, ligne users) — cf. cleanupGuestAccount.
+    if (finalScopes.length === 0 && recipient.role === 'guest_readonly') {
+      const { rows: remaining } = await query(
+        'SELECT COUNT(*)::int AS n FROM library_shares WHERE granted_to_id = $1',
+        [recipientId]
+      );
+      if (remaining[0].n === 0) {
+        await cleanupGuestAccount(recipientId);
+      }
+    }
+
     // Renvoie la liste à jour des partages de ce destinataire (DTO shareDto).
     const { rows: after } = await query(
-      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email
+      `SELECT ls.id, ls.scope, ls.created_at, u.id AS uid, u.login, u.first_name, u.last_name, u.email, u.role
        FROM library_shares ls JOIN users u ON u.id = ls.granted_to_id
        WHERE ls.owner_id = $1 AND ls.granted_to_id = $2 ORDER BY ls.created_at DESC`,
       [ownerId, recipientId]
@@ -1214,6 +1381,23 @@ async function deleteLibraryShare(req, res, next) {
       return res.status(403).json({ error: 'Seul le propriétaire ou un administrateur peut retirer cet accès.' });
     }
     await query('DELETE FROM library_shares WHERE id = $1', [id]);
+
+    // RÉVOCATION D'UN INVITÉ (guest_readonly UNIQUEMENT — jamais un membre /
+    // admin) : si AUCUN autre partage ne subsiste pour ce destinataire, son
+    // compte invité est supprimé EN ENTIER (partages restants, codes OTP,
+    // ligne users) — cf. cleanupGuestAccount. Les JWT en cours sont
+    // immédiatement inopérants (authenticate re-requête users à chaque
+    // requête → 401).
+    const { rows: remaining } = await query(
+      'SELECT COUNT(*)::int AS n FROM library_shares WHERE granted_to_id = $1',
+      [share.granted_to_id]
+    );
+    if (remaining[0].n === 0) {
+      const { rows: recipientRows } = await query('SELECT role FROM users WHERE id = $1', [share.granted_to_id]);
+      if (recipientRows[0] && recipientRows[0].role === 'guest_readonly') {
+        await cleanupGuestAccount(share.granted_to_id);
+      }
+    }
     return res.status(204).send();
   } catch (err) {
     return next(err);
@@ -1371,6 +1555,7 @@ module.exports = {
   deleteUser,
   listLibraryShares,
   createLibraryShare,
+  createGuestShare,
   setLibraryShares,
   deleteLibraryShare,
   setupTotp,

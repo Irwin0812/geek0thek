@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
     login          VARCHAR(80)  NOT NULL UNIQUE,
     password_hash  VARCHAR(255) NOT NULL,
     role           VARCHAR(20)  NOT NULL DEFAULT 'user'
-                   CHECK (role IN ('admin', 'user')),
+                   CHECK (role IN ('admin', 'user', 'guest_readonly')),
     phone          VARCHAR(50),
     bio            TEXT,
     -- Visibilité de la collection : publique ou privée (choix utilisateur)

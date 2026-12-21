@@ -21,6 +21,9 @@ const emailService = require('../utils/emailService');
 const THEMES = ['dark', 'library', 'vinyl', 'comic', 'comic-books', 'neon'];
 const LEGACY_THEME_ALIASES = { light: 'library', cartoon: 'comic-books', pastel: 'neon' };
 
+/** Validation d'adresse e-mail (même pattern que userController.js). */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 /** Réécrit une clé de thème obsolète en sa remplaçante (ex. « light » → « library »). */
 function migrateTheme(theme) {
   const key = String(theme || '').trim().toLowerCase();
@@ -175,6 +178,156 @@ async function verifyTotpCode(req, res, next) {
     if (!verifyTotp(user.totp_secret, String(code))) {
       return res.status(401).json({ error: 'Code de vérification incorrect.' });
     }
+    const token = jwt.sign({ sub: user.id, role: user.role }, env.jwt.secret, {
+      expiresIn: env.jwt.expiresIn,
+      issuer: 'geek0thek',
+    });
+    return res.json({ token, user: publicUser(user) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// ------------------------------------------------------------
+// CONNEXION DES COMPTES INVITÉS (guest_readonly) — CODE OTP À 8 CHIFFRES
+//   Section « Se connecter (Consultation uniquement) » de la page /login.
+//   POST /api/auth/guest-otp/request — body { email } : vérifie que l'adresse
+//     porte un compte ACTIF de rôle 'guest_readonly' (un membre / admin est
+//     STRICTEMENT refusé — 403), génère un code aléatoire à 8 chiffres dont
+//     seul le HACHAGE SHA-256 est stocké dans otp_codes (expiration 10 min,
+//     max 5 tentatives de saisie) et l'envoie par e-mail.
+//   POST /api/auth/guest-otp/verify — body { email, code } : vérifie le code
+//     (usage unique, consommé dans la même transaction que la délivrance du
+//     JWT de session). Succès : { token, user } — session complète, identique
+//     à /login. Les erreurs renvoient 400/403 (JAMAIS 401) pour ne pas
+//     déclencher le redirigement « session expirée » du frontend.
+// ------------------------------------------------------------
+
+/** Code OTP aléatoire à 8 chiffres (crypto-safe, sans biais). */
+function generateOtpCode() {
+  return crypto.randomInt(0, 100000000).toString().padStart(8, '0');
+}
+
+async function requestGuestOtp(req, res, next) {
+  try {
+    const email = String((req.body || {}).email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+    }
+    const { rows } = await query('SELECT * FROM users WHERE lower(email) = $1', [email]);
+    const user = rows[0];
+    if (!user || user.is_active === false) {
+      return res.status(400).json({ error: 'Aucun compte de consultation n\'est associé à cette adresse e-mail.' });
+    }
+    // ISOLATION DES RÔLES : un membre ('user') ou un admin ne se connecte
+    // JAMAIS par ce canal — blocage explicite (jamais de JWT par OTP).
+    if (user.role !== 'guest_readonly') {
+      return res.status(403).json({ error: 'Ce compte n\'est pas un compte de consultation : utilisez la connexion normale avec votre mot de passe.' });
+    }
+
+    // Anti-abus : un code déjà demandé il y a moins d'une minute → on refuse
+    // de ré-émettre (le code en cours reste valable).
+    const { rows: pending } = await query(
+      `SELECT created_at FROM otp_codes
+       WHERE user_id = $1 AND used_at IS NULL AND expires_at > now()
+       ORDER BY created_at DESC LIMIT 1`,
+      [user.id]
+    );
+    if (pending[0] && Date.now() - new Date(pending[0].created_at).getTime() < 60 * 1000) {
+      return res.status(429).json({ error: 'Un code vient d\'être envoyé : patientez une minute avant de demander un nouveau code.' });
+    }
+
+    // Nouveau code : les codes antérieurs non consommés sont invalidés.
+    const code = generateOtpCode();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    await query('UPDATE otp_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+    try {
+      await query(
+        'INSERT INTO otp_codes (user_id, code_hash, expires_at) VALUES ($1, $2, $3)',
+        [user.id, hashResetToken(code), expiresAt]
+      );
+    } catch (dbErr) {
+      console.error('[auth] guest-otp/request — échec d\'insertion du code :', dbErr.message);
+      return res.status(500).json({ error: 'Impossible de générer le code. Réessayez plus tard.' });
+    }
+
+    // Envoi NON bloquant (cf. utils/emailService.js) : un échec SMTP ne doit
+    // jamais faire échouer la requête.
+    emailService.notifyGuestOtpCode({
+      to: user.email,
+      recipientName: `${user.first_name} ${user.last_name}`.trim(),
+      code,
+    }).catch(() => {});
+
+    return res.json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifyGuestOtp(req, res, next) {
+  try {
+    const body = req.body || {};
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').replace(/\D/g, '');
+    if (!EMAIL_RE.test(email) || !/^\d{8}$/.test(code)) {
+      return res.status(400).json({ error: 'Adresse e-mail et code à 8 chiffres requis.' });
+    }
+    const { rows } = await query('SELECT * FROM users WHERE lower(email) = $1', [email]);
+    const user = rows[0];
+    if (!user || user.is_active === false) {
+      return res.status(400).json({ error: 'Aucun compte de consultation n\'est associé à cette adresse e-mail.' });
+    }
+    // ISOLATION DES RÔLES : blocage STRICT des membres / admins (jamais de
+    // session délivrée par OTP à un autre rôle que guest_readonly).
+    if (user.role !== 'guest_readonly') {
+      return res.status(403).json({ error: 'Ce compte n\'est pas un compte de consultation : utilisez la connexion normale avec votre mot de passe.' });
+    }
+
+    // Code le plus récent, non consommé et non expiré.
+    const { rows: otpRows } = await query(
+      `SELECT id, code_hash, attempts FROM otp_codes
+       WHERE user_id = $1 AND used_at IS NULL AND expires_at > now()
+       ORDER BY created_at DESC LIMIT 1`,
+      [user.id]
+    );
+    const otp = otpRows[0];
+    if (!otp) {
+      return res.status(400).json({ error: 'Code expiré ou introuvable : demandez un nouveau code.' });
+    }
+    if (otp.code_hash !== hashResetToken(code)) {
+      // Tentative échouée : compteur + invalidation après 5 essais.
+      const attempts = Number(otp.attempts || 0) + 1;
+      if (attempts >= 5) {
+        await query('DELETE FROM otp_codes WHERE id = $1', [otp.id]);
+        return res.status(400).json({ error: 'Trop de tentatives : le code a été invalidé. Demandez un nouveau code.' });
+      }
+      await query('UPDATE otp_codes SET attempts = $1 WHERE id = $2', [attempts, otp.id]);
+      return res.status(400).json({ error: `Code incorrect (tentative ${attempts}/5).` });
+    }
+
+    // CONSOMMATION À USAGE UNIQUE dans la même transaction que la délivrance
+    // du JWT : le code est marqué utilisé AVANT de renvoyer la session.
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rowCount } = await client.query(
+        'UPDATE otp_codes SET used_at = now() WHERE id = $1 AND used_at IS NULL',
+        [otp.id]
+      );
+      if (rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'Code déjà utilisé : demandez un nouveau code.' });
+      }
+      await client.query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
     const token = jwt.sign({ sub: user.id, role: user.role }, env.jwt.secret, {
       expiresIn: env.jwt.expiresIn,
       issuer: 'geek0thek',
@@ -521,4 +674,4 @@ async function onboarding(req, res, next) {
   }
 }
 
-module.exports = { login, me, onboarding, verifyTotpCode, forgotPassword, resetPassword, publicUser };
+module.exports = { login, me, onboarding, verifyTotpCode, requestGuestOtp, verifyGuestOtp, forgotPassword, resetPassword, publicUser };

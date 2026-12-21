@@ -1358,7 +1358,14 @@
     "resetMismatch": "La nuova password e la sua conferma non corrispondono.",
     "resetDone": "La tua password è stata reimpostata. Ora puoi accedere.",
     "resetBusy": "Reimpostazione…",
-    "resetSubmit": "Reimposta la password"
+    "resetSubmit": "Reimposta la password",
+    "guestTitle": "Accedi (solo consultazione)",
+    "guestEmail": "Indirizzo e-mail dell'invito",
+    "guestRequest": "Invia codice",
+    "guestRequestBusy": "Invio del codice…",
+    "guestCode": "Codice a 8 cifre ricevuto via e-mail",
+    "guestVerify": "Accedi in consultazione",
+    "guestVerifyBusy": "Verifica…"
   },
   "onboarding": {
     "title": "Proteggi il tuo account",
@@ -1409,7 +1416,19 @@
     "selectLibrary": "Scegli una biblioteca",
     "openCollection": "Sfoglia la collezione",
     "librariesCount_one": "{{count}} biblioteca condivisa",
-    "librariesCount_other": "{{count}} biblioteche condivise"
+    "librariesCount_other": "{{count}} biblioteche condivise",
+    "guestBadge": "Sola lettura",
+    "guestAddTitle": "Invita un account esterno (e-mail)",
+    "guestAddHint": "Condividi la tua collezione con un indirizzo e-mail esterno all'applicazione: viene creato automaticamente un account di consultazione (sola lettura, senza password) e il destinatario riceve un'e-mail di invito con accesso tramite codice a 8 cifre.",
+    "guestEmail": "Indirizzo e-mail",
+    "guestName": "Nome / Cognome / Pseudonimo",
+    "guestNamePlaceholder": "es. Mario Rossi",
+    "guestLibraries": "Biblioteche da condividere",
+    "guestAddButton": "Accesso in consultazione",
+    "guestAddBusy": "Invio dell'invito…",
+    "guestInvalidEmail": "Indirizzo e-mail non valido.",
+    "guestNoLibrary": "Seleziona almeno una biblioteca da condividere.",
+    "guestInvited": "Invito inviato a {{name}} (account di consultazione creato, e-mail di invito inviata)."
   },
   "sharedCollection": {
     "title": "Collezione di {{name}}",
