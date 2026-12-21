@@ -458,7 +458,7 @@ function notifyGuestOtpCode({ to, recipientName, code }) {
   const body = `
     <p>${salutation},</p>
     <p>Votre code de connexion à la consultation Geek0thek est :</p>
-    <p style="text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#0f172a;margin:20px 0;">${escapeHtml(code)}</p>
+    <p style="text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#38bdf8;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:12px 20px;margin:20px 0;">${escapeHtml(code)}</p>
     <p>Ce code est valable <strong>10 minutes</strong>, à usage unique (5 tentatives de saisie maximum).</p>
     <p style="color:#94a3b8;font-size:13px;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre accès reste inchangé.</p>`;
   return sendMail({
