@@ -26,6 +26,11 @@ RUN npm ci --omit=dev && npm cache clean --force
 # Code source
 COPY src ./src
 
+# Logo des e-mails (fallback CID inline pour Outlook / Exchange) : lu depuis
+# le disque par utils/emailService.js (cf. logoCandidatePaths). Absent ->
+# repli propre sur l'URL publique, jamais de crash.
+COPY assets ./assets
+
 # version.json généré au build : 2e source de vérité du commit déployé
 # (fallback de process.env.GIT_COMMIT dans githubClient.js) + tag de la
 # dernière release GitHub embarqué (fallback du libellé « Version: … »).

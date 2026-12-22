@@ -22,8 +22,74 @@
 // JAMAIS faire échouer l'action qui l'a déclenché.
 // ============================================================
 
+const fs = require('fs');
+const path = require('path');
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
+
+// ------------------------------------------------------------
+// Fallback CID du logo (Outlook / Exchange) : certains clients (Outlook
+// desktop, Exchange Online en mode strict) bloquent les images EXTERNES
+// (https://…) même si l'URL répond 200 OK. Le logo est donc embarqué en
+// pièce jointe inline (Content-ID: geek0thek-logo) et référencé via
+// src="cid:geek0thek-logo" : le client affiche l'image locale sans aucune
+// requête réseau. La lecture du fichier est SÉCURISÉE (try/catch, taille
+// bornée) : si le logo n'est pas présent sur le disque (image Docker sans
+// l'asset), on retombe proprement sur l'URL publique — jamais de crash.
+// ------------------------------------------------------------
+const LOGO_CID = 'geek0thek-logo';
+const LOGO_MAX_BYTES = 1024 * 1024; // 1 Mo : un logo ne dépasse jamais ça
+
+/** Chemins candidats du logo (disque local dev + image Docker). */
+function logoCandidatePaths() {
+  return [
+    process.env.EMAIL_LOGO_FILE,
+    path.join(__dirname, '..', '..', 'assets', 'logo-email.png'),
+    path.join(__dirname, '..', '..', '..', 'frontend', 'public', 'img', 'logo-email.png'),
+  ].filter(Boolean);
+}
+
+/**
+ * Lit le logo depuis le disque (1er chemin candidat existant).
+ * @returns {{content: Buffer, filename: string}|null} — null si absent/illisible.
+ */
+function readLogoFile() {
+  for (const p of logoCandidatePaths()) {
+    try {
+      const stat = fs.statSync(p);
+      if (!stat.isFile() || stat.size > LOGO_MAX_BYTES) continue;
+      return { content: fs.readFileSync(p), filename: 'logo-email.png' };
+    } catch (_) {
+      /* candidat absent / illisible : on essaie le suivant */
+    }
+  }
+  return null;
+}
+
+/**
+ * Source du logo pour l'en-tête des e-mails.
+ * @returns {{src: string, attachment?: object}} — src = cid: si le fichier est
+ * embarqué (fallback Outlook/Exchange), sinon l'URL publique (repli).
+ */
+function logoSource() {
+  const file = readLogoFile();
+  if (file) {
+    return {
+      src: `cid:${LOGO_CID}`,
+      // Content-ID UNIQUEMENT sur la pièce jointe image/png — JAMAIS sur
+      // text/html (c'est ce qui déclenchait le blocage Outlook/Exchange).
+      attachment: {
+        filename: file.filename,
+        content: file.content,
+        contentType: 'image/png',
+        cid: LOGO_CID,
+        encoding: 'base64',
+      },
+    };
+  }
+  const url = logoUrl();
+  return url ? { src: url } : null;
+}
 
 /**
  * L'e-mail est-il configuré ? Il faut au minimum un hôte, un utilisateur
@@ -70,16 +136,24 @@ if (!isConfigured()) {
  * @param {string} opts.subject objet
  * @param {string} [opts.html]  corps HTML
  * @param {string} [opts.text]  corps texte (repli)
+ * @param {object[]} [opts.attachments] pièces jointes (ex. logo inline cid:)
  * @returns {Promise<{sent: boolean, reason?: string}>} — ne lève JAMAIS d'erreur.
  */
-async function sendMail({ to, subject, html, text }) {
+async function sendMail({ to, subject, html, text, attachments }) {
   if (!isConfigured()) {
     console.warn(`[email] SMTP non configuré — e-mail NON envoyé (destinataire : ${to}).`);
     return { sent: false, reason: 'smtp-not-configured' };
   }
   const t = getTransporter();
   try {
-    await t.sendMail({ from: env.smtp.from || env.smtp.user, to, subject, html, text });
+    await t.sendMail({
+      from: env.smtp.from || env.smtp.user,
+      to,
+      subject,
+      html,
+      text,
+      ...(attachments && attachments.length ? { attachments } : {}),
+    });
     console.log(`[email] e-mail envoyé à ${to} (« ${subject} »).`);
     return { sent: true };
   } catch (err) {
@@ -88,6 +162,24 @@ async function sendMail({ to, subject, html, text }) {
     console.error(`[email] ÉCHEC de l'envoi vers ${to} :`, err.message);
     return { sent: false, reason: err.message };
   }
+}
+
+/**
+ * Envoi d'un e-mail « de marque » : UNIQUE helper commun à TOUS les
+ * déclencheurs (OTP, invitation, création de compte, …). Applique le gabarit
+ * layout() + le fallback CID du logo : si le fichier est présent sur le
+ * disque, src="cid:geek0thek-logo" + pièce jointe image/png (Content-ID
+ * UNIQUEMENT sur la pièce jointe) ; sinon l'URL publique en repli.
+ */
+function sendBrandedMail({ to, subject, title, body, text }) {
+  const logo = logoSource();
+  return sendMail({
+    to,
+    subject,
+    html: layout(title, body, logo && logo.src),
+    text,
+    attachments: logo && logo.attachment ? [logo.attachment] : undefined,
+  });
 }
 
 // ------------------------------------------------------------
@@ -114,11 +206,11 @@ function logoUrl() {
   return base ? `${base}/img/logo-email.png` : '';
 }
 
-function layout(title, bodyHtml) {
+function layout(title, bodyHtml, logoSrc) {
   // En-tête de marque : logo (96×96, fond navy du logo lui-même → lisible en
-  // thème clair comme sombre) + nom « Geek0thek ». Si l'URL du logo est
+  // thème clair comme sombre) + nom « Geek0thek ». Si la source du logo est
   // indisponible, simple libellé texte (repli propre, aucune image cassée).
-  const logo = logoUrl();
+  const logo = logoSrc || logoUrl();
   const headerInner = logo
     ? `<table role="presentation" cellpadding="0" cellspacing="0">
         <tr>
@@ -209,10 +301,11 @@ function notifyAccountCreated({ to, firstName, lastName, login, password }) {
     </table>
     <p>Connectez-vous sur ${appLink('Geek0thek')} avec ces identifiants.</p>
     <p style="color:#94a3b8;font-size:13px;">Pour des raisons de sécurité, vous serez invité à changer ce mot de passe dès votre première connexion.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: 'Votre compte Geek0thek a été créé',
-    html: layout('Bienvenue sur Geek0thek', body),
+    title: 'Bienvenue sur Geek0thek',
+    body,
     text:
       `${salutation},\n\n` +
       `Votre compte Geek0thek a été créé. Vos accès :\n` +
@@ -248,10 +341,11 @@ function notifyLibraryShared({ to, recipientName, ownerName, ownerId }) {
     <p>${salutation},</p>
     <p><strong>${escapeHtml(ownerName)}</strong> vous a ouvert l'accès en consultation à ses collections.</p>
     <p>Vous pouvez désormais consulter ses bibliothèques sur ${appLink('Geek0thek', sharedUrl)}.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: `Accès en consultation à la bibliothèque de ${ownerName}`,
-    html: layout('Nouvel accès en consultation', body),
+    title: 'Nouvel accès en consultation',
+    body,
     text:
       `${salutation},\n\n` +
       `${ownerName} vous a ouvert l'accès en consultation à ses collections.\n` +
@@ -292,10 +386,11 @@ function notifyPasswordReset({ to, firstName, login, resetUrl }) {
       </a>
     </p>
     <p style="color:#94a3b8;font-size:13px;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe actuel reste inchangé.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: 'Réinitialisation de votre mot de passe Geek0thek',
-    html: layout('Réinitialisation du mot de passe', body),
+    title: 'Réinitialisation du mot de passe',
+    body,
     text:
       `${salutation},\n\n` +
       `Nous avons bien reçu votre demande de réinitialisation du mot de passe sur Geek0thek.\n` +
@@ -342,10 +437,11 @@ function notifyPasswordReminder({ to, firstName, login }) {
       </a>
     </p>
     <p style="color:#94a3b8;font-size:13px;">Ce rappel est envoyé automatiquement tous les 6 mois aux comptes sans 2FA. Il n'a aucun effet bloquant : votre accès à l'application reste inchangé. Si vous n'êtes pas concerné(e), ignorez ce message.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: 'Rappel de sécurité Geek0thek — changez votre mot de passe',
-    html: layout('Rappel de sécurité : mot de passe & 2FA', body),
+    title: 'Rappel de sécurité : mot de passe & 2FA',
+    body,
     text:
       `${salutation},\n\n` +
       `Pour la sécurité de votre compte Geek0thek, nous vous recommandons de changer votre mot de passe.\n` +
@@ -378,10 +474,11 @@ function notifyDonationThankYou({ to, firstName }) {
     <p>Ce projet est conçu et hébergé en solo, sur fonds propres : votre soutien finance directement l'hébergement, la maintenance et le développement de la médiathèque. Chaque contribution, quelle qu'en soit la taille, fait une vraie différence.</p>
     <p>À très vite sur ${appLink('Geek0thek')} !</p>
     <p style="color:#94a3b8;font-size:13px;">— L'équipe (enfin, moi) Geek0thek</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: 'Merci pour votre soutien à Geek0thek',
-    html: layout('Merci pour votre don !', body),
+    title: 'Merci pour votre don !',
+    body,
     text:
       `${salutation},\n\n` +
       `Merci infiniment pour votre don à Geek0thek.\n\n` +
@@ -422,10 +519,11 @@ function notifyGuestInvited({ to, recipientName, ownerName }) {
       <p style="margin:4px 0;">4. Saisissez le <strong>code à 8 chiffres</strong> reçu par e-mail.</p>
     </ol>
     <p style="color:#94a3b8;font-size:13px;">Votre accès est en lecture seule et limité aux bibliothèques qui vous ont été partagées. Si vous n'êtes pas à l'origine de cette invitation, ignorez ce message.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: `Invitation : consultation des collections de ${ownerName} sur Geek0thek`,
-    html: layout('Invitation à la consultation', body),
+    title: 'Invitation à la consultation',
+    body,
     text:
       `${salutation},\n\n` +
       `${ownerName} vous a ouvert l'accès en consultation à ses collections sur Geek0thek.\n` +
@@ -461,10 +559,11 @@ function notifyGuestOtpCode({ to, recipientName, code }) {
     <p style="text-align:center;font-size:28px;font-weight:bold;letter-spacing:6px;color:#38bdf8;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:12px 20px;margin:20px 0;">${escapeHtml(code)}</p>
     <p>Ce code est valable <strong>10 minutes</strong>, à usage unique (5 tentatives de saisie maximum).</p>
     <p style="color:#94a3b8;font-size:13px;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre accès reste inchangé.</p>`;
-  return sendMail({
+  return sendBrandedMail({
     to,
     subject: 'Votre code de consultation Geek0thek',
-    html: layout('Code de connexion (consultation)', body),
+    title: 'Code de connexion (consultation)',
+    body,
     text:
       `${salutation},\n\n` +
       `Votre code de connexion à la consultation Geek0thek est :\n\n` +
