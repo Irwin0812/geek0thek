@@ -7,7 +7,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { api, clearImpersonationTracking, clearSession, getToken, jwtClaims, saveSession, startImpersonationTracking, stopImpersonationTracking } from './services/api.js'
+import { api, clearImpersonationTracking, clearSession, getToken, jwtClaims, purgeAdminSessionBackup, restoreAdminSessionBackup, saveAdminSessionBackup, saveSession, startImpersonationTracking, stopImpersonationTracking } from './services/api.js'
 import Navbar from './components/Navbar.jsx'
 import ImpersonationBanner from './components/ImpersonationBanner.jsx'
 import ProtectedRoute from './components/ProtectedRoute.jsx'
@@ -91,6 +91,24 @@ export default function App() {
           // local — le beacon de fermeture ne doit plus partir pour une
           // impersonation terminée.
           clearImpersonationTracking()
+          // RESTAURATION AUTOMATIQUE DE LA SESSION ADMIN D'ORIGINE : si la
+          // sauvegarde posée au démarrage de l'impersonation est encore valide
+          // (TTL court + JWT non expiré), on restaure la session admin SANS
+          // re-login, puis on supprime la sauvegarde temporaire. Sinon :
+          // retour à /login comme avant.
+          const backup = restoreAdminSessionBackup()
+          // Garde : le profil renvoyé par /users/me DOIT être celui de l'admin
+          // d'origine (le backend renvoie le profil de l'admin quand
+          // l'impersonation est levée) — jamais la restauration sous une autre
+          // identité.
+          if (backup && backup.user.id === current.id) {
+            saveSession({ token: backup.token, user: current })
+            purgeAdminSessionBackup()
+            switchTheme(current.theme)
+            setUser(current)
+            setLoading(false)
+            return
+          }
           clearSession()
           setLoading(false)
           window.location.assign('/login')
@@ -197,6 +215,12 @@ export default function App() {
       // recharger les collections de la cible. Le thème de la cible s'applique
       // aussi (fidélité de l'expérience — même logique que login()).
       impersonate: ({ token, user: targetUser }) => {
+        // SAUVEGARDE DE LA SESSION ADMIN D'ORIGINE (JWT + profil) avant
+        // d'écraser la session par celle de la cible : si l'impersonation est
+        // levée à la fermeture du dernier onglet, la réouverture du site
+        // restaure automatiquement cette session (cf. bootstrap ci-dessus).
+        // TTL court + purge au « Log out » : jamais de reconnexion surprise.
+        saveAdminSessionBackup()
         // SUIVI MULTI-ONGLETS : l'impersonation est liée à CET onglet via un
         // tabId unique (sessionStorage — survit au refresh F5 du même onglet,
         // absent dans un nouvel onglet) + registre localStorage PARTAGÉ entre
@@ -248,6 +272,10 @@ export default function App() {
         return current
       },
       logout: () => {
+        // DÉCONNEXION VOLONTAIRE : purge de la sauvegarde de session admin
+        // posée au démarrage d'une éventuelle impersonation — l'utilisateur
+        // n'est JAMAIS reconnecté par surprise à sa réouverture du site.
+        purgeAdminSessionBackup()
         clearSession()
         // La préférence de thème persistée en base (users.theme) reste la
         // source de vérité : on efface le cache local et on repart du thème

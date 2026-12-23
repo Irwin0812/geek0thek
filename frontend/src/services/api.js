@@ -40,6 +40,58 @@ export const clearSession = () => {
   localStorage.removeItem(USER_KEY)
 }
 
+// RESTAURATION DE LA SESSION ADMIN APRÈS FIN D'IMPERSONATION (fermeture du
+// dernier onglet) : au DÉMARRAGE de l'impersonation, le JWT + profil admin
+// d'origine sont sauvegardés sous une clé dédiée avec un TTL court (1 h —
+// borné par la durée de vie du JWT lui-même, jamais au-delà). À la réouverture
+// du site, si l'impersonation a été levée côté serveur et que la sauvegarde
+// est encore valide, la session admin d'origine est restaurée automatiquement
+// (sans re-login) puis la sauvegarde est supprimée. En cas de déconnexion
+// volontaire (« Log out »), purgeAdminSessionBackup() efface la sauvegarde :
+// l'utilisateur n'est JAMAIS reconnecté par surprise.
+const ADMIN_BACKUP_KEY = 'geek0thek_admin_session_backup'
+const ADMIN_BACKUP_TTL_MS = 60 * 60 * 1000 // 1 h (TTL court)
+
+export const saveAdminSessionBackup = () => {
+  try {
+    const token = getToken()
+    if (!token || jwtClaims(token)?.impersonatedBy) return // jamais un JWT d'impersonation
+    const user = getUser()
+    if (!user) return
+    localStorage.setItem(ADMIN_BACKUP_KEY, JSON.stringify({ token, user, savedAt: Date.now() }))
+  } catch { /* stockage indisponible : pas de restauration possible */ }
+}
+
+export const restoreAdminSessionBackup = () => {
+  try {
+    const raw = localStorage.getItem(ADMIN_BACKUP_KEY)
+    if (!raw) return null
+    const backup = JSON.parse(raw)
+    // TTL court : une sauvegarde expirée est purgée, jamais restaurée.
+    if (!backup || !backup.token || !backup.user || Date.now() - (backup.savedAt || 0) > ADMIN_BACKUP_TTL_MS) {
+      localStorage.removeItem(ADMIN_BACKUP_KEY)
+      return null
+    }
+    // Le JWT d'origine doit toujours être valide (exp non dépassée) : sinon la
+    // restauration est impossible et la sauvegarde est purgée.
+    const claims = jwtClaims(backup.token)
+    if (!claims || !claims.exp || claims.exp * 1000 <= Date.now()) {
+      localStorage.removeItem(ADMIN_BACKUP_KEY)
+      return null
+    }
+    return backup
+  } catch {
+    localStorage.removeItem(ADMIN_BACKUP_KEY)
+    return null
+  }
+}
+
+export const purgeAdminSessionBackup = () => {
+  try {
+    localStorage.removeItem(ADMIN_BACKUP_KEY)
+  } catch { /* sans effet */ }
+}
+
 /**
  * Décode le payload d'un JWT (base64url → base64 avant atob) : renvoie
  * l'objet de claims ou null si le jeton est illisible. `atob` seul échoue sur
