@@ -333,10 +333,17 @@ async function endImpersonation(req, res, next) {
     }
 
     if (closed) {
+      // Log explicite de la clôture. En repli dégradé (jeton expiré ou compte
+      // cible supprimé/désactivé — cf. lenientAuthenticate), le login de la
+      // cible n'est plus disponible : on retombe sur l'id pour que l'audit
+      // reste exploitable.
+      const targetLabel = req.user.login || `id ${req.user.id}`;
       console.log(
-        `[AUDIT] Admin ${req.impersonatedBy.login} impersonation of ${req.user.login} ` +
-          (last ? 'closing on tab close (fenêtre de grâce 3 s)' : 'ended on tab close') +
-          (tabId ? ` (onglet ${tabId})` : '')
+        `[AUDIT] Impersonation clôturée à la fermeture d'onglet — admin ${req.impersonatedBy.login} ` +
+          `(id ${req.impersonatedBy.id}), cible ${targetLabel}, ` +
+          (last ? 'fermeture en attente (fenêtre de grâce 3 s)' : 'clôture immédiate') +
+          (tabId ? `, onglet ${tabId}` : '') +
+          (req.authDegraded ? ' [auth dégradée : jeton expiré ou compte cible indisponible]' : '')
       );
     }
 

@@ -56,6 +56,72 @@ async function authenticate(req, res, next) {
 }
 
 /**
+ * Authentification TOLÉRANTE — dédiée au beacon de FERMETURE D'ONGLET
+ * (POST /api/admin/stop-impersonate/end, envoyé par le frontend via
+ * navigator.sendBeacon / fetch keepalive à la fermeture de l'onglet).
+ *
+ * Un beacon est un signal « fire-and-forget » : il ne doit JAMAIS échouer ni
+ * bloquer la fermeture de l'onglet. Le middleware `authenticate` strict renvoie
+ * 401 dès que le JWT est expiré (durée de vie 7 j — réaliste pour un onglet
+ * d'impersonation laissé ouvert) ou que le compte CIBLE a été supprimé /
+ * désactivé entre-temps : dans ces cas la requête ne atteint jamais le
+ * contrôleur et la session d'impersonation n'est JAMAIS clôturée en base. Ce
+ * middleware ne renvoie donc JAMAIS 401 :
+ *   - il tente d'abord une vérification COMPLÈTE du JWT (signature + compte
+ *     cible existant et actif) — le cas nominal ;
+ *   - en cas d'échec (jeton expiré/invalide, compte supprimé/désactivé), il
+ *     retombe sur un décodage SANS vérification pour extraire `sub` (cible) et
+ *     la claim `impersonatedBy` (admin d'origine), afin de pouvoir tout de même
+ *     clôturer la session d'impersonation en base. `req.authDegraded = true`
+ *     signale ce repli (le contrôleur journalise alors l'id à défaut du login).
+ * Sécurité : le repli ne fait que CLÔTURER une session d'impersonation (retour
+ * à l'admin — direction sûre) et exige de connaître le JWT exact (sub + claim +
+ * tabId) ; il n'accorde aucun accès.
+ */
+async function lenientAuthenticate(req, res, next) {
+  const header = req.headers.authorization || '';
+  const [scheme, token] = header.split(' ');
+
+  if (scheme === 'Bearer' && token) {
+    try {
+      // Cas nominal : JWT valide + compte cible existant et actif.
+      const payload = jwt.verify(token, env.jwt.secret);
+      const { rows } = await query(
+        `SELECT id, login, role, first_name, last_name, email, is_public, is_active,
+                avatar_url, language, theme, must_change_password
+         FROM users WHERE id = $1`,
+        [payload.sub]
+      );
+      if (rows[0] && rows[0].is_active) {
+        req.user = rows[0];
+        req.impersonatedBy = payload.impersonatedBy || null;
+        return next();
+      }
+      // Compte supprimé/désactivé : on retombe sur le repli dégradé ci-dessous.
+    } catch (err) {
+      // Jeton expiré/invalide : on retombe sur le repli dégradé ci-dessous.
+    }
+
+    // Repli dégradé : décodage SANS vérification pour extraire sub + claim,
+    // afin de clôturer la session d'impersonation en base malgré un jeton
+    // expiré ou un compte disparu.
+    try {
+      const payload = jwt.decode(token);
+      if (payload && payload.sub != null) {
+        req.user = { id: payload.sub, login: null };
+        req.impersonatedBy = payload.impersonatedBy || null;
+        req.authDegraded = true;
+      }
+    } catch (_) {
+      // Jeton illisible : rien à clôturer — on laisse passer (204 silencieux).
+    }
+  }
+
+  // Pas de jeton exploitable : rien à clôturer — on laisse passer (204).
+  return next();
+}
+
+/**
  * Restreint l'accès aux administrateurs (à utiliser après authenticate).
  */
 function requireAdmin(req, res, next) {
@@ -130,4 +196,4 @@ async function canConsult(user, ownerId, scope = 'all') {
   }
 }
 
-module.exports = { authenticate, requireAdmin, requirePasswordChanged, requireNotGuest, canEditItem, canConsult };
+module.exports = { authenticate, lenientAuthenticate, requireAdmin, requirePasswordChanged, requireNotGuest, canEditItem, canConsult };

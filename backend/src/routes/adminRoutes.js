@@ -7,7 +7,7 @@
  */
 const express = require('express');
 const { impersonate, stopImpersonate, endImpersonation, heartbeatImpersonation, takeoverImpersonation } = require('../controllers/adminImpersonateController');
-const { authenticate, requireAdmin } = require('../middlewares/auth');
+const { authenticate, lenientAuthenticate, requireAdmin } = require('../middlewares/auth');
 
 const router = express.Router();
 
@@ -28,8 +28,30 @@ function liftTokenFromBody(req, res, next) {
   return next();
 }
 
-// Toutes les routes /api/admin exigent une session authentifiée.
+// Le beacon de fermeture d'onglet (sendBeacon / fetch keepalive) ne porte PAS
+// d'en-tête Authorization : liftTokenFromBody remonte le JWT du body vers
+// l'en-tête AVANT toute authentification. No-op pour les autres routes.
 router.use(liftTokenFromBody);
+
+/**
+ * POST /api/admin/stop-impersonate/end — FERMETURE AUTOMATIQUE de
+ * l'impersonation à la fermeture d'onglet / navigateur. Appelée par le
+ * frontend via sendBeacon / fetch(keepalive) UNIQUEMENT quand l'onglet
+ * disparaît (pagehide + visibilityState === 'hidden') — jamais sur un
+ * refresh. Idempotente, répond 204 silencieux (un beacon ne doit jamais
+ * échouer ni bloquer la fermeture).
+ *
+ * Authentification TOLÉRANTE (lenientAuthenticate) : un beacon ne doit JAMAIS
+ * renvoyer 401 ni bloquer la fermeture d'onglet. Même si le JWT est EXPIRÉ
+ * (durée de vie 7 j — réaliste pour un onglet d'impersonation laissé ouvert)
+ * ou que le compte CIBLE a été supprimé/désactivé entre-temps, la session
+ * d'impersonation est clôturée en base (repli sur un décodage non vérifié du
+ * jeton). Enregistrée AVANT le `router.use(authenticate)` strict ci-dessous :
+ * seules les AUTRES routes /api/admin exigent une session authentifiée stricte.
+ */
+router.post('/stop-impersonate/end', lenientAuthenticate, endImpersonation);
+
+// Toutes les AUTRES routes /api/admin exigent une session authentifiée stricte.
 router.use(authenticate);
 
 /**
@@ -47,16 +69,6 @@ router.post('/impersonate/:userId', requireAdmin, impersonate);
  * JWT NORMAL pour cet administrateur.
  */
 router.post('/stop-impersonate', stopImpersonate);
-
-/**
- * POST /api/admin/stop-impersonate/end — FERMETURE AUTOMATIQUE de
- * l'impersonation à la fermeture d'onglet / navigateur. Appelée par le
- * frontend via sendBeacon / fetch(keepalive) UNIQUEMENT quand l'onglet
- * disparaît (pagehide + visibilityState === 'hidden') — jamais sur un
- * refresh. Idempotente, répond 204 silencieux (un beacon ne doit jamais
- * échouer ni bloquer la fermeture).
- */
-router.post('/stop-impersonate/end', endImpersonation);
 
 /**
  * POST /api/admin/stop-impersonate/heartbeat — HEBARTBEAT D'ONGLET : chaque

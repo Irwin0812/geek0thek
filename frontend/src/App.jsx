@@ -120,14 +120,15 @@ export default function App() {
     }
     bootstrap()
 
-    // FERMETURE AUTOMATIQUE DE L'IMPERSONATION À LA FERMETURE D'ONGLET /
-    // NAVIGATEUR (SANS couper sur refresh) : `pagehide` avec persisted=false
-    // (+ repli beforeunload) = l'onglet disparaît VRAIMENT (fermeture d'onglet
-    // ou du navigateur). Un refresh (F5) ne déclenche PAS ce chemin de façon
-    // durable : le document rechargé ré-enregistre le même tabId et son
-    // takeover/heartbeat annule la fermeture en attente côté serveur (fenêtre
-    // de grâce ending_at = 3 s). Les navigations internes (React Router) et
-    // l'ouverture d'un lien dans un nouvel onglet n'émettent pas non plus ce
+    // FERMETURE AUTOMATIQUE DE L'IMPERSONATION À LA FERMETURE DU SEUL / DERNIER
+    // ONGLET DE CETTE ORIGINE : `pagehide` avec persisted=false (+ repli
+    // beforeunload) = l'onglet disparaît VRAIMENT (fermeture d'onglet ou du
+    // navigateur). On ne tente PAS de détecter un F5 côté client avant
+    // pagehide : le beacon part TOUJOURS (last=true) et c'est la fenêtre de
+    // grâce serveur (ending_at = 3 s) qui absorbe le refresh — le document
+    // rechargé ré-enregistre immédiatement son tabId et son heartbeat/takeover
+    // annule la fermeture en attente. Les navigations internes (React Router)
+    // et l'ouverture d'un lien dans un nouvel onglet n'émettent pas non plus ce
     // signal. Cf. stopImpersonationTracking dans services/impersonationTabs.js.
     const onPageHide = (event) => {
       if (!event.persisted && document.visibilityState === 'hidden') {

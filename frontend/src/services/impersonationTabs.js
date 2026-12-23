@@ -15,6 +15,10 @@
  *     portent l'impersonation — { [tabId]: { ts } }. localStorage est PARTAGÉ
  *     entre onglets (contrairement à sessionStorage) : c'est le seul support
  *     qui permet à un onglet de savoir que les autres sont encore ouverts.
+ *     Le registre ne compte QUE les tabId actifs de CETTE origine : toute
+ *     entrée plus ancienne que STALE_MS (onglet mort — crash sans pagehide,
+ *     fermeture sans nettoyage) est purgée à chaque lecture/écriture, un
+ *     onglet mort ne peut donc JAMAIS empêcher le beacon ULTIME.
  *   - `BroadcastChannel('geek0thek-imp')` : notification instantanée entre
  *     onglets (un onglet vient de se fermer / l'impersonation a été quittée).
  *   - `tabId` unique par onglet : sessionStorage (survit au refresh F5 du
@@ -83,7 +87,22 @@ function readRegistry() {
   try {
     const raw = localStorage.getItem(REGISTRY_KEY)
     const obj = raw ? JSON.parse(raw) : {}
-    return (obj && typeof obj === 'object') ? obj : {}
+    if (!obj || typeof obj !== 'object') return {}
+    // Le registre ne compte que les tabId ACTIFS de cette origine : une
+    // entrée plus ancienne que STALE_MS (onglet mort — crash sans pagehide,
+    // fermeture sans nettoyage) est purgée immédiatement. Un onglet mort ne
+    // peut donc jamais bloquer le beacon ULTIME du dernier onglet vivant.
+    const now = Date.now()
+    let dirty = false
+    for (const id of Object.keys(obj)) {
+      const entry = obj[id]
+      if (!entry || typeof entry.ts !== 'number' || now - entry.ts > STALE_MS) {
+        delete obj[id]
+        dirty = true
+      }
+    }
+    if (dirty) writeRegistry(obj)
+    return obj
   } catch {
     return {}
   }
@@ -243,6 +262,11 @@ export function startImpersonationTracking(token) {
   // Présence immédiate dans le registre (F5 : ré-enregistrement du même
   // tabId — l'impersonation reste active, aucun beacon de fermeture).
   heartbeatLocal()
+  // SIGNAL DE REPRISE : un F5 / reload ré-enregistre immédiatement son tabId
+  // et annonce sa présence aux autres onglets de cette origine (Broadcast-
+  // Channel) : ils savent que l'impersonation est toujours portée — aucun
+  // d'eux ne doit déclencher la fermeture ULTIME pour un onglet qui revient.
+  postMessage({ type: 'tab-resumed', tabId })
   heartbeatBackend(token)
   // Reprise de main immédiate : si la session en base porte encore le tabId
   // d'un onglet disparu (F5 après crash partiel, nouvel onglet…), on
@@ -254,7 +278,19 @@ export function startImpersonationTracking(token) {
   if (ch) {
     ch.onmessage = (event) => {
       const msg = event.data || {}
-      if (msg.type === 'tab-left') {
+      if (msg.type === 'tab-resumed') {
+        // Un autre onglet de cette origine vient de (re)charger (F5 / nouvel
+        // onglet) et ré-enregistre son tabId : l'impersonation est toujours
+        // portée — on rafraîchit SA présence dans le registre (réparation si
+        // son écriture a échoué) pour que le décompte des onglets actifs
+        // reste exact. Ne se déclenche jamais sur un onglet en cours de
+        // fermeture (active = false).
+        if (active && msg.tabId) {
+          const reg = readRegistry()
+          reg[msg.tabId] = { ts: Date.now() }
+          writeRegistry(reg)
+        }
+      } else if (msg.type === 'tab-left') {
         // Un autre onglet vient de disparaître : si plus aucun onglet actif ne
         // répond, CET onglet devient le porteur de la session en base — sans
         // cela, le beacon ULTIME (le nôtre) ne ciblerait plus la session.
