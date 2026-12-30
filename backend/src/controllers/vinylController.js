@@ -931,7 +931,10 @@ async function listMyVinyls(req, res, next) {
       sql += ` AND (artist ILIKE $2 OR title ILIKE $2 OR genre ILIKE $2
                     OR label ILIKE $2 OR barcode ILIKE $2)`;
     }
-    sql += ' ORDER BY release_date DESC NULLS LAST, created_at DESC';
+    // Tri CROISSANT par date de sortie (plus ancien d'abord) : la grille « Mes
+    // Disques » lit de gauche à droite / haut en bas du plus ancien au plus
+    // récent. NULLS LAST : les disques sans date restent à la fin, stables.
+    sql += ' ORDER BY release_date ASC NULLS LAST, created_at ASC';
     const { rows } = await query(sql, params);
     return res.json({ vinyls: rows.map(toVinylDto), total: rows.length });
   } catch (err) {
@@ -959,7 +962,10 @@ async function listVinylsByUser(req, res, next) {
       sql += ` AND (artist ILIKE $2 OR title ILIKE $2 OR genre ILIKE $2
                     OR label ILIKE $2 OR barcode ILIKE $2)`;
     }
-    sql += ' ORDER BY release_date DESC NULLS LAST, created_at DESC';
+    // Tri CROISSANT par date de sortie (plus ancien d'abord) — même contrat
+    // que GET /api/vinyls : la vue partagée « Disques » doit afficher les
+    // disques du plus ancien au plus récent. NULLS LAST : sans date à la fin.
+    sql += ' ORDER BY release_date ASC NULLS LAST, created_at ASC';
     const { rows } = await query(sql, params);
     const { rows: ownerRows } = await query(
       'SELECT id, login, first_name, last_name FROM users WHERE id = $1',
@@ -1012,7 +1018,7 @@ async function listPublicVinyls(req, res, next) {
       FROM vinyls v
       JOIN users u ON u.id = v.user_id
       WHERE ${clauses.join(' AND ')}
-      ORDER BY v.release_date DESC NULLS LAST, v.created_at DESC`;
+      ORDER BY v.release_date ASC NULLS LAST, v.created_at ASC`;
     const { rows } = await query(sql, params);
     const dto = rows.map((row) => ({
       ...toVinylDto(row),

@@ -83,6 +83,27 @@ function byReleaseAsc(a, b) {
   return da.localeCompare(db)
 }
 
+/* Tri des DISQUES par date de sortie CROISSANTE (plus ancien d'abord) :
+   - normalisation du type (number / string / null) : les 10 premiers
+     caractères de la date ISO « AAAA-MM-JJ » se comparent correctement en
+     lexicographique, quelle que soit la longueur réelle de la valeur ;
+   - dates manquantes (null / vide / non datée) placées à la FIN, de manière
+     stable ;
+   - tie-breaker déterministe pour les dates identiques : titre (fr), puis id. */
+function byVinylReleaseAsc(a, b) {
+  const rawA = a.releaseDate != null ? String(a.releaseDate).trim() : ''
+  const rawB = b.releaseDate != null ? String(b.releaseDate).trim() : ''
+  const da = /^\d{4}-\d{2}-\d{2}/.test(rawA) ? rawA.slice(0, 10) : null
+  const db = /^\d{4}-\d{2}-\d{2}/.test(rawB) ? rawB.slice(0, 10) : null
+  if (da !== null && db !== null) {
+    return da.localeCompare(db) || String(a.title || '').localeCompare(String(b.title || ''), 'fr') || (a.id - b.id)
+  }
+  if (da === null && db === null) {
+    return String(a.title || '').localeCompare(String(b.title || ''), 'fr') || (a.id - b.id)
+  }
+  return da === null ? 1 : -1
+}
+
 /* Normalise un chemin d'image pour COMPARAISON (miroir de normalizeStoredCoverPath
    du backend) : détache le préfixe d'origine (https://site/…) et force le préfixe
    « /uploads/ » sur les chemins locaux legacy (« /comics/… » -> « /uploads/comics/… »).
@@ -196,7 +217,8 @@ function artistImageOf(items) {
   return withImage ? withImage.artistImage : null
 }
 
-/** Regroupe une liste de disques par artiste (trié par année de sortie). */
+/** Regroupe une liste de disques par artiste (disques triés par date de
+ *    sortie CROISSANTE — plus ancien d'abord, cf. byVinylReleaseAsc). */
 export function groupVinylsByArtist(vinyls) {
   const map = new Map()
   for (const vinyl of vinyls) {
@@ -207,7 +229,7 @@ export function groupVinylsByArtist(vinyls) {
 
   const groups = []
   for (const [key, items] of map) {
-    items.sort((a, b) => byReleaseDesc(a, b) || (a.id > b.id ? 1 : -1))
+    items.sort(byVinylReleaseAsc)
     const withCover = items.find((i) => i.coverUrl)
     groups.push({
       key,
